@@ -1,0 +1,371 @@
+--- a/cores/harier/hdl/jtharier_video.v
++++ b/cores/harier/hdl/jtharier_video.v
+@@ -1,3 +1,5 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16b_20261212): board flip wired to OSD
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16_20261212): board flip wired to OSD
+ /* SPDX-FileCopyrightText: 2026 Chris Watson/Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 8-8-2026 */
+@@ -130,6 +132,7 @@
+     .is_57Hz    (               ),
+ 
+     .flip       ( flip          ),
++    .board_flip ( 1'b0          ),
+     .ext_flip   (               ),  // inout, driven by flip inside the module
+     .colscr_en  ( colscr_en     ),  // SCONT1 (PPI0 port C) -- high-score/attract scroll
+     .rowscr_en  ( rowscr_en     ),
+--- a/cores/outrun/hdl/jtoutrun_video.v
++++ b/cores/outrun/hdl/jtoutrun_video.v
+@@ -1,3 +1,5 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16b_20261212): board flip wired to OSD
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16_20261212): board flip wired to OSD
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 10-7-2022 */
+@@ -228,6 +230,7 @@
+ 
+     // Other configuration
+     .flip       ( flip      ),
++    .board_flip ( 1'b0      ),
+     .ext_flip   ( ext_flip  ),
+     .colscr_en  ( 1'b0      ), // unused input on S16B tile maps
+     .rowscr_en  ( 1'b0      ), // unused input on S16B tile maps
+@@ -313,6 +316,7 @@
+         .hstart    ( hstart         ),
+         .hsn       ( ~HS            ),
+         .flip      ( flipx          ),
++        .board_flip( 1'b0           ),
+         .vrender   ( vrender        ),
+         .hdump     ( hdump          ),
+         .pxl       ( obj_pxl        ),
+--- a/cores/s16/cfg/macros.def
++++ b/cores/s16/cfg/macros.def
+@@ -64,6 +64,7 @@
+ JTFRAME_IOCTL_RD=16384
+ # OSD options
+ JTFRAME_OSD_TEST
++CORE_OSD=OF,Board flip,Off,On;
+ 
+ [mister]
+ #Do not enable JTFRAME_CHEAT unless a proper cheat.hex file exists
+--- a/cores/s16/hdl/jts16_game.v
++++ b/cores/s16/hdl/jts16_game.v
+@@ -1,3 +1,5 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16b_20261212): board flip wired to OSD
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16_20261212): board flip wired to OSD
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 6-3-2021 */
+@@ -66,6 +68,10 @@
+ wire        snd_irqn, snd_ack;
+ 
+ wire        flip, video_en, sound_en;
++// OSD board flip: inverts the board flip control line that the CPU writes,
++// so games without a flip setting can be shown upside down
++wire        board_flip = status[15];
++wire        vflip      = flip ^ board_flip;
+ 
+ // Cabinet inputs
+ wire [ 7:0] dipsw_a, dipsw_b;
+@@ -299,7 +305,8 @@
+     .pal_dout   ( pal_dout  ),
+     .obj_dout   ( obj_dout  ),
+ 
+-    .flip       ( flip      ),
++    .flip       ( vflip     ),
++    .board_flip ( board_flip),
+     .ext_flip   ( dip_flip  ),
+     .colscr_en  ( colscr_en ),
+     .rowscr_en  ( rowscr_en ),
+--- a/cores/s16/hdl/jts16_mmr.v
++++ b/cores/s16/hdl/jts16_mmr.v
+@@ -1,3 +1,5 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16b_20261212): board flip wired to OSD
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16_20261212): board flip wired to OSD
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 10-3-2021 */
+@@ -7,6 +9,7 @@
+     input              clk,
+ 
+     input              flip,
++    input              board_flip, // set when the OSD board flip inverts flip
+     // CPU interface
+     input              char_cs,
+     input      [11:1]  cpu_addr,
+@@ -122,8 +125,10 @@
+         end
+     end else begin
+         if( MODEL==0 ) begin
+-            scr1_pages <= flip ? scr1_pages_flip : scr1_pages_nofl;
+-            scr2_pages <= flip ? scr2_pages_flip : scr2_pages_nofl;
++            // the flipped page registers follow the flip bit the CPU wrote,
++            // games that never flip do not program them
++            scr1_pages <= (flip^board_flip) ? scr1_pages_flip : scr1_pages_nofl;
++            scr2_pages <= (flip^board_flip) ? scr2_pages_flip : scr2_pages_nofl;
+         end else begin
+             scr1_pages <= altscr1_en ? scr1_pages_alt : scr1_pages_std;
+             scr2_pages <= altscr2_en ? scr2_pages_alt : scr2_pages_std;
+--- a/cores/s16/hdl/jts16_obj.v
++++ b/cores/s16/hdl/jts16_obj.v
+@@ -1,3 +1,5 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16b_20261212): board flip wired to OSD
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16_20261212): board flip wired to OSD
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 12-3-2021 */
+@@ -23,6 +25,7 @@
+ 
+     // Video signal
+     input              flip,
++    input              board_flip,
+     input              hstart,
+     input              hsn,
+     input      [ 8:0]  vrender,
+@@ -97,6 +100,7 @@
+ 
+     // Video signal
+     .flip      ( flip           ),
++    .board_flip( board_flip     ),
+     .hstart    ( hstart         ),
+     .vrender   ( vrender        )
+ );
+@@ -133,9 +137,10 @@
+ reg [8:0] hobj;
+ localparam [8:0] HOBJ_START = 9'haa-PXL_DLY; //a6
+ localparam [8:0] FLIP_START = 9'hb0-HOBJ_START; //9'hc0-before
++localparam [8:0] BFLIP_DLY  = MODEL ? 9'd0 : 9'd10; // S16A sprites line up with the tilemaps
+ 
+ always @(posedge clk) begin
+-    if( !hsn ) hobj <= (flip ? (FLIP_START-9'd1) : HOBJ_START);// + {debug_bus[7], debug_bus};
++    if( !hsn ) hobj <= (flip ? (FLIP_START-9'd1+(board_flip ? BFLIP_DLY : 9'd0)) : HOBJ_START);// + {debug_bus[7], debug_bus};
+     else if(pxl_cen) hobj<= flip ? hobj-1'd1 : hobj+1'd1;
+ end
+ 
+--- a/cores/s16/hdl/jts16_obj_scan.v
++++ b/cores/s16/hdl/jts16_obj_scan.v
+@@ -1,3 +1,5 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16b_20261212): board flip wired to OSD
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16_20261212): board flip wired to OSD
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 12-3-2021 */
+@@ -27,6 +29,7 @@
+ 
+     // Video signal
+     input              flip,
++    input              board_flip, // the flip comes from the OSD: the game does not turn the sprites itself
+     input              hstart,
+     input      [ 8:0]  vrender
+ );
+@@ -68,7 +71,8 @@
+ 
+ reg  [7:0] top, bottom;
+ wire       inzone = vrender[7:0]>=top && bottom>vrender[7:0];
+-wire       badobj = top >= bottom;
++wire       badobj = board_flip ? tbl_dout[7:0] >= tbl_dout[15:8] : top >= bottom;
++wire       eotobj = (board_flip ? tbl_dout[15:8] : bottom) >= 8'hf0;
+ 
+ generate
+      if( MODEL==0 )
+@@ -79,8 +83,20 @@
+     wire hide = MODEL && st==3 && tbl_dout[14];
+ `endif
+ 
++// OSD board flip: the row to draw is counted from the bottom of the sprite
++localparam [7:0] BFLIP = MODEL ? 8'd224 : 8'd222; // S16A draws on the next line
++reg         [7:0] nline;   // number of sprite rows up to the current one
++reg         [8:0] mline;   // same, after vertical zoom
++wire        [4:0] vz      = MODEL ? tbl_dout[9:5] : 5'd0;
++wire       [12:0] zskip   = nline * vz;
++wire signed [9:0] mline_s = { 1'b0, mline };
++wire signed [25:0] bflip_delta = pitch * mline_s;
++
+ always @* begin
+-    if (!flip) begin
++    if( board_flip ) begin
++        bottom = tbl_dout[ 7:0] >= BFLIP ? 8'd0 : BFLIP-tbl_dout[ 7:0];
++        top    = tbl_dout[15:8] >= BFLIP ? 8'd0 : BFLIP-tbl_dout[15:8];
++    end else if (!flip) begin
+         top    = tbl_dout[ 7:0];
+         bottom = tbl_dout[15:8];
+     end else begin
+@@ -127,8 +143,9 @@
+             end
+             1: begin
+                 if( !stop ) begin
+-                    visible <= inzone;
+-                    if( MODEL==0 && bottom>=8'hf0 ) begin
++                    visible <= inzone & ~(board_flip & badobj);
++                    nline   <= bottom - vrender[7:0];
++                    if( MODEL==0 && eotobj ) begin
+                         st <= 0; // Done
+                     end else if( MODEL==0 && (!inzone || badobj) ) begin
+                         // For S16A there is no end-of-table (EOT) bit, so we
+@@ -175,12 +192,14 @@
+                     bank <= {1'b0, tbl_dout[6:4] };
+                     prio <= tbl_dout[1:0];
+                 end
++                if( MODEL==0 ) mline <= {1'b0,nline};
+             end
+             ST_PREZOOM: begin
+-                zoom <= next_zoom;
++                zoom  <= next_zoom;
++                mline <= {1'b0,nline} + {1'b0,zskip[12:5]};
+             end
+             ST_SCRATCH: begin
+-                offset   <= next_offset;
++                offset   <= board_flip ? offset + bflip_delta[15:0] : next_offset;
+                 tbl_we   <= 1;
+                 zoom_sel <= 0;
+             end
+--- a/cores/s16/hdl/jts16_tilemap.v
++++ b/cores/s16/hdl/jts16_tilemap.v
+@@ -1,3 +1,5 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16b_20261212): board flip wired to OSD
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16_20261212): board flip wired to OSD
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 7-3-2021 */
+@@ -31,6 +33,7 @@
+ 
+     // Other configuration
+     input              flip,
++    input              board_flip,
+     inout              ext_flip,
+     input              colscr_en,
+     input              rowscr_en,
+@@ -176,6 +179,7 @@
+     .clk       ( clk            ),
+ 
+     .flip      ( flip           ),
++    .board_flip( board_flip     ),
+     // CPU interface
+     .char_cs   ( char_cs        ),
+     .cpu_addr  ( cpu_addr[11:1] ),
+--- a/cores/s16/hdl/jts16_video.v
++++ b/cores/s16/hdl/jts16_video.v
+@@ -1,3 +1,5 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16b_20261212): board flip wired to OSD
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16_20261212): board flip wired to OSD
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 7-3-2021 */
+@@ -27,6 +29,7 @@
+ 
+     // Other configuration
+     input              flip,
++    input              board_flip,
+     inout              ext_flip,
+     input              colscr_en,
+     input              rowscr_en,
+@@ -113,6 +116,7 @@
+ 
+     // Other configuration
+     .flip       ( flip      ),
++    .board_flip ( board_flip),
+     .ext_flip   ( ext_flip  ),
+     .colscr_en  ( colscr_en ),  // unconnected in MODEL 1
+     .rowscr_en  ( rowscr_en ),
+@@ -192,6 +196,7 @@
+     .hstart    ( hstart         ),
+     .hsn       ( ~HS            ),
+     .flip      ( flipx          ),
++    .board_flip( board_flip     ),
+     .vrender   ( MODEL==1 ? vrender : vdump ), // using vdump here breaks WB3 title screen
+     .hdump     ( hdump          ),
+     .pxl       ( obj_pxl        ),
+--- a/cores/s18/cfg/macros.def
++++ b/cores/s18/cfg/macros.def
+@@ -47,6 +47,6 @@
+ JTFRAME_SKIP
+ 
+ [mister|sidi128]
+-CORE_OSD=OE,Video timing,60 Hz,Original 57 Hz;
++CORE_OSD=OE,Video timing,60 Hz,Original 57 Hz;OF,Board flip,Off,On;
+ DUAL_RATE
+ JTFRAME_RATE=60.10
+--- a/cores/s18/hdl/jts18_game.v
++++ b/cores/s18/hdl/jts18_game.v
+@@ -1,3 +1,5 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16b_20261212): board flip wired to OSD
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16_20261212): board flip wired to OSD
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 25-4-2024 */
+@@ -22,6 +24,9 @@
+ wire [ 7:0] tile_bank;
+ wire [ 2:0] vdp_prio;
+ wire        flip, vdp_en, vid16_en, sound_en, gray_n, vint;
++// OSD board flip: inverts the board flip control line that the CPU writes
++wire        board_flip = status[15];
++wire        vflip      = flip ^ board_flip;
+ 
+ // SDRAM interface
+ wire        vram_cs, ram_cs;
+@@ -231,7 +236,8 @@
+     .pxl2_48cen ( pxl2_48cen),
+     .pxl_48cen  ( pxl_48cen ),
+ 
+-    .flip       ( flip      ),
++    .flip       ( vflip     ),
++    .board_flip ( board_flip),
+     .ext_flip   ( dip_flip  ),
+     .vid16_en   ( vid16_en  ),
+     .req_57Hz   ( req_57Hz  ),
+--- a/cores/s18/hdl/jts18_video.v
++++ b/cores/s18/hdl/jts18_video.v
+@@ -1,3 +1,5 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16b_20261212): board flip wired to OSD
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16_20261212): board flip wired to OSD
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 29-4-2024 */
+@@ -15,6 +17,7 @@
+ 
+     // video configuration
+     input              flip,
++    input              board_flip,
+     inout              ext_flip,
+     input              vdp_en,
+     input              vid16_en,
+@@ -141,6 +144,7 @@
+     .req_57Hz   ( req_57Hz  ),
+     .is_57Hz    ( is_57Hz   ),
+     .flip       ( flip      ),
++    .board_flip ( board_flip),
+     .gray_n     ( gray_n    ),
+ 
+     .pal_addr   ( pal_addr  ),
+--- a/cores/s18/hdl/jts18_video16.v
++++ b/cores/s18/hdl/jts18_video16.v
+@@ -1,3 +1,5 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16b_20261212): board flip wired to OSD
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts16_20261212): board flip wired to OSD
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 29-4-2024 */
+@@ -31,6 +33,7 @@
+ 
+     // Other configuration
+     input              flip,
++    input              board_flip,
+ 
+     // SDRAM interface
+     input              char_ok,
+@@ -118,6 +121,7 @@
+ 
+     // Other configuration
+     .flip       ( flip      ),
++    .board_flip ( 1'b0      ),
+     .ext_flip   (           ),
+     .colscr_en  ( 1'b0      ),
+     .rowscr_en  ( 1'b0      ),
+@@ -196,6 +200,7 @@
+     .hstart    ( hstart         ),
+     .hsn       ( ~HS            ),
+     .flip      ( flipx          ),
++    .board_flip( board_flip     ),
+     .vrender   ( MODEL==1 ? vrender : vdump ), // using vdump here breaks WB3 title screen
+     .hdump     ( hdump          ),
+     .pxl       ( obj_pxl        ),

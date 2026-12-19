@@ -1,0 +1,85 @@
+--- a/leland/Leland.sv
++++ b/leland/Leland.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-TomSVRLeland-AddFlip_20261210): added flip: reads the core's own retimer frame store in reverse, no extra buffer
+ //============================================================================
+ //  Leland - MiSTer FPGA Core
+ //  Leland Corp. 1989
+@@ -65,7 +66,7 @@
+ 	// Video settings live on their own page.
+ 	"P1,Video Settings;",
+ 	"P1O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+-	// CRT retimer (status bits in use: 0,10,12:19,121:122).
++	// CRT retimer (status bits in use: 0,10,12:19,25,121:122).
+ 	// Polarity is inverted on purpose: the default (0) is the retimed 60 Hz
+ 	// output, because native 65.95 Hz will not sync on many CRTs and the
+ 	// OSD is then unreadable, so the option could never be changed.
+@@ -74,6 +75,7 @@
+ 	// Photometric (timing stays 262 lines / 60 Hz): resamples the 240 source
+ 	// lines onto fewer output lines in linear light, so the picture gets shorter.
+ 	"P1O[19:17],CRT V Size,240 (native),236,232,228,224,220,216,208;",
++	"P1O[25],CRT Flip 180,Off,On;",
+ 	// Vertical games (Team QB, AAFB, Quarterback) are turned upright on HDMI through the
+ 	// frame buffer. Rotating uses the native timing path (the retimer is for CRTs).
+ 	"P1-;",
+@@ -505,6 +507,7 @@
+ 	.g_ax(ax_video),
+ 	.vpos(status[16:13]),
+ 	.vsize(status[19:17]),
++	.flip(status[25]),
+ 	.o_ce_pix(rt_ce),
+ 	.o_hblank(rt_hb),
+ 	.o_hsync(rt_hs),
+--- a/leland/rtl/video/leland_retimer.sv
++++ b/leland/rtl/video/leland_retimer.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-TomSVRLeland-AddFlip_20261210): added flip: reads the core's own retimer frame store in reverse, no extra buffer
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Copyright (C) 2026 shimian5
+ 
+@@ -71,6 +72,9 @@
+ 	// Photometric vertical size (OSD): active output lines
+ 	// 240,236,232,228,224,220,216,208 for 0..7
+ 	input       [2:0] vsize,
++
++	// CRT Flip 180 (OSD): read the stored frame bottom-up and right-to-left
++	input             flip,
+ 
+ 	// Retimed (output) side -- drive CE_PIXEL / VGA_* from these
+ 	output reg        o_ce_pix,
+@@ -335,8 +339,10 @@
+ wire        nxt_wrap = (vc == V_TOTAL - 1'd1);
+ wire [8:0]  nvc      = nxt_wrap ? 9'd0 : vc + 1'd1;
+ wire [19:0] y_n      = nxt_wrap ? y0 : (y_n_r + ystep);
+-wire [7:0]  iA_n     = y_n[19:12];
+-wire [7:0]  iB_n     = (iA_n == 8'd239) ? iA_n : iA_n + 1'd1;
++wire [7:0]  iU_n     = y_n[19:12];
++wire [7:0]  iA_n     = flip ? (8'd239 - iU_n) : iU_n;
++wire [7:0]  iB_n     = flip ? ((iA_n == 8'd0) ? iA_n : iA_n - 1'd1)
++                            : ((iA_n == 8'd239) ? iA_n : iA_n + 1'd1);
+ 
+ assign fetch_start = o_tick && (hc == 10'd0) && (nvc < nact) && !stop;
+ 
+@@ -435,16 +441,19 @@
+ 
+ reg pipe_active = 1'b0, pipe_hb = 1'b1, pipe_vb = 1'b1;
+ 
++// source column for output pixel hc (mirrored when flip)
++wire [9:0] hx = flip ? (H_ACTIVE - 1'd1 - hc) : hc;
++
+ always @(posedge clk_sys) begin
+ 	ocnt     <= o_tick ? 3'd0 : ocnt + 1'd1;
+ 	o_ce_pix <= o_tick;
+ 
+ 	// line buffer read address for pixel hc (current line parity)
+-	la <= {vc[0], hc[8:2]};
++	la <= {vc[0], hx[8:2]};
+ 
+ 	if (ocnt == 3'd3) begin
+-		pA_r <= A_q[hc[1:0]*16 +: 16];
+-		pB_r <= B_q[hc[1:0]*16 +: 16];
++		pA_r <= A_q[hx[1:0]*16 +: 16];
++		pB_r <= B_q[hx[1:0]*16 +: 16];
+ 	end
+ 
+ 	// linear-light blend of the two source lines

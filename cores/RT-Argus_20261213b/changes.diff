@@ -1,0 +1,214 @@
+--- a/cores/argus/Argus.qsf
++++ b/cores/argus/Argus.qsf
+@@ -17,7 +17,7 @@
+ 
+ set_global_assignment -name GENERATE_RBF_FILE OFF
+ set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+-set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL
++set_global_assignment -name NUM_PARALLEL_PROCESSORS 2
+ set_global_assignment -name SAVE_DISK_SPACE OFF
+ set_global_assignment -name SMART_RECOMPILE ON
+ set_global_assignment -name MIN_CORE_JUNCTION_TEMP "-40"
+--- a/cores/argus/Argus.sv
++++ b/cores/argus/Argus.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-Argus_20261213b): 15.23 kHz retime, terrain right while flipped, added 30 pixel sync adjust
+ // Argus / Valtric / Butasan family MiSTer integration. sys/ stays pristine.
+ module emu (
+     `include "sys/emu_ports.vh"
+@@ -19,7 +20,7 @@
+     assign AUDIO_MIX=0;
+     `include "build_id.v"
+     localparam CONF_STR = {
+-        "Argus;;",
++        "ArgRetime;;",
+         "-;",
+         "O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+         "H0O[6:5],Rotation,Game default,Off,90 CW,90 CCW;",
+@@ -204,7 +205,7 @@
+     wire signed [6:0] vsize_decoded=status[50:45]<=21 ? $signed({1'b0,status[50:45]}) :
+                                   status[50:45]<=42 ? $signed({1'b0,status[50:45]})-7'sd43 : 7'sd0;
+     wire signed [5:0] vsize=vsize_decoded[5:0];
+-    argus_crt_video #(.H_TOTAL(400),.V_TOTAL(250),.PIXEL_DIV(10)) crt (
++    argus_crt_video #(.H_TOTAL(394),.V_TOTAL(282),.PIXEL_DIV(10)) crt (
+         .clk_sys(clk_sys),.reset(storage_reset),.frame_start(frame_start),
+         // Whole system-clock periods keep each adjusted pixel equally spaced.
+         .ce_pixel(native_ce),.enable(crt_active),.hsize($signed({status[32:30],2'b00})),
+--- a/cores/argus/rtl/argus_machine.sv
++++ b/cores/argus/rtl/argus_machine.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-Argus_20261213b): 15.23 kHz retime, terrain right while flipped, added 30 pixel sync adjust
+ // Production composition: identical game RTL and physical SDRAM in sim/Quartus.
+ module argus_machine (
+     input logic clk_sys, storage_reset, game_reset, pause_game,
+@@ -42,7 +43,7 @@
+     output wire SDRAM_DQML, SDRAM_DQMH,
+     output wire SDRAM_nCS, SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE, SDRAM_CKE
+ );
+-    localparam integer SYS_HZ = 54000000;
++    localparam integer SYS_HZ = 60000000;
+     wire raw_ce, raw_active, raw_hblank, raw_vblank, raw_hs, raw_vs;
+     wire raw_line_start, raw_frame_start;
+     wire [9:0] raw_hpos, raw_vpos;
+--- a/cores/argus/rtl/argus_raster.sv
++++ b/cores/argus/rtl/argus_raster.sv
+@@ -1,5 +1,7 @@
+-// MAME-compatible development timing; physical PCB porches remain unqualified.
+-// Single game clock, fixed /10 pixel cadence, exact 54 Hz at 54 MHz.
++// Modified 2026-12-13 for MiSTer-TATE (RT-Argus_20261213b): 15.23 kHz retime, terrain right while flipped, added 30 pixel sync adjust
++// Retimed test build: 60 MHz clock, /10 = 6 MHz pixel (board 12 MHz/2),
++// 394 x 282 total = 15.23 kHz H, 54.0 Hz V (measured NMK board timing).
++// The game-side reference scanline stays at 512 lines per displayed frame.
+ module argus_raster (
+     input logic clk_sys, storage_reset,
+     input logic [1:0] game_id,
+@@ -10,19 +12,25 @@
+ );
+     logic [3:0] pixel_div;
+     logic [8:0] hcount;
+-    logic [7:0] vcount;
+-    logic [19:0] ref_phase;
+-    wire [20:0] ref_sum = {1'b0, ref_phase} + 21'd512;
+-    wire [7:0] first_y = game_id == 2'd2 ? 8'd8 : 8'd16;
+-    wire [7:0] last_y = game_id == 2'd2 ? 8'd247 : 8'd239;
++    logic [8:0] vcount;
++    logic [20:0] ref_phase;
++    // Reference scanline locked to the raster: 512 ref lines per 394*282*10 = 1111080 clocks
++    // (one displayed frame, 54.0015 Hz), so game timing never drifts against the picture.
++    wire [21:0] ref_sum = {1'b0, ref_phase} + 22'd512;
++    wire [8:0] first_y = game_id == 2'd2 ? 9'd8 : 9'd16;
++    wire [8:0] last_y = game_id == 2'd2 ? 9'd247 : 9'd239;
+     assign ce_pixel = pixel_div == 4'd9 && !storage_reset;
+     assign hblank = hcount < 9'd72 || hcount >= 9'd328;
+     assign vblank = vcount < first_y || vcount > last_y;
+     assign active = !hblank && !vblank;
+-    assign hs = !(hcount >= 9'd344 && hcount < 9'd376);
+-    assign vs = !(vcount < 8'd4);
++    // Added adjustment: the picture starts 92 pixels after the start of hsync, as on later NMK boards
++    // (H-timing PROM notes in MAME nmk_irq.cpp); it was 122, which put it 30 pixels late on a CRT.
++    assign hs = !(hcount >= 9'd374 || hcount < 9'd12);
++    wire [8:0] sync_line = hcount >= 9'd374 ? vcount + 9'd1 : vcount; // vsync changes with the start of hsync
++    // Vsync after the visible area: 3 lines starting 16 lines after the last visible line.
++    assign vs = !(sync_line >= 9'd264 && sync_line < 9'd267);
+     assign hpos = hblank ? 10'd0 : {1'b0, hcount} - 10'd72;
+-    assign vpos = {2'b0, vcount};
++    assign vpos = {1'b0, vcount};
+     assign line_start = ce_pixel && hcount == 0;
+     assign frame_start = line_start && vcount == 0;
+     always_ff @(posedge clk_sys) begin
+@@ -35,16 +43,16 @@
+             ref_line_tick <= 0;
+         end else begin
+             ref_line_tick <= 0;
+-            if (ref_sum >= 21'd1000000) begin
+-                ref_phase <= 20'(ref_sum - 21'd1000000);
++            if (ref_sum >= 22'd1111080) begin
++                ref_phase <= 21'(ref_sum - 22'd1111080);
+                 ref_scanline <= ref_scanline + 1'b1;
+                 ref_line_tick <= 1;
+-            end else ref_phase <= ref_sum[19:0];
++            end else ref_phase <= ref_sum[20:0];
+             if (ce_pixel) begin
+                 pixel_div <= 0;
+-                if (hcount == 9'd399) begin
++                if (hcount == 9'd393) begin
+                     hcount <= 0;
+-                    if (vcount == 8'd249) vcount <= 0;
++                    if (vcount == 9'd281) vcount <= 0;
+                     else vcount <= vcount + 1'b1;
+                 end else hcount <= hcount + 1'b1;
+             end else pixel_div <= pixel_div + 1'b1;
+--- a/cores/argus/rtl/framework/argus_external_io.sdc
++++ b/cores/argus/rtl/framework/argus_external_io.sdc
+@@ -24,8 +24,8 @@
+     if {[regexp {general\[1\]\.gpll~PLL_OUTPUT_COUNTER\|divclk$} $n]} {set argus_io_game1 $c}
+ }
+ if {$argus_io_game0 eq {} || $argus_io_game1 eq {}} {error "Argus external IO: game PLL output identity"}
+-if {abs([get_clock_info -period $argus_io_game0] - 18.5185185) > 0.002} {error "Argus external IO: game master period"}
+-if {abs([get_clock_info -period $argus_io_game1] - 18.5185185) > 0.002} {error "Argus external IO: SDRAM master period"}
++if {abs([get_clock_info -period $argus_io_game0] - 16.6666667) > 0.002} {error "Argus external IO: game master period"}
++if {abs([get_clock_info -period $argus_io_game1] - 16.6666667) > 0.002} {error "Argus external IO: SDRAM master period"}
+ set argus_io_hdmi [argus_io_one get_clocks {*pll_hdmi*|*divclk} 1]
+ set argus_io_audio [argus_io_one get_clocks {*pll_audio*|*divclk} 1]
+ set argus_io_fpga2 [argus_io_one get_clocks {FPGA_CLK2_50} 1]
+--- a/cores/argus/rtl/pll/pll_0002.v
++++ b/cores/argus/rtl/pll/pll_0002.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-Argus_20261213b): 15.23 kHz retime, terrain right while flipped, added 30 pixel sync adjust
+ `timescale 1ns/10ps
+ module  pll_0002(
+ 
+@@ -20,11 +21,11 @@
+ 		.reference_clock_frequency("50.0 MHz"),
+ 		.operation_mode("direct"),
+ 		.number_of_clocks(2),
+-		.output_clock_frequency0("54.000000 MHz"),
++		.output_clock_frequency0("60.000000 MHz"),
+ 		.phase_shift0("0 ps"),
+ 		.duty_cycle0(50),
+-		.output_clock_frequency1("54.000000 MHz"),
+-		.phase_shift1("9259 ps"),
++		.output_clock_frequency1("60.000000 MHz"),
++		.phase_shift1("8333 ps"),
+ 		.duty_cycle1(50),
+ 		.output_clock_frequency2("0 MHz"),
+ 		.phase_shift2("0 ps"),
+--- a/cores/argus/rtl/video/argus_video.sv
++++ b/cores/argus/rtl/video/argus_video.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-Argus_20261213b): 15.23 kHz retime, terrain right while flipped, added 30 pixel sync adjust
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Argus draft/JTFRAME queued line renderer: interfaces.md v2.
+ // Argus is implemented; other game IDs deliberately have no valid renderer.
+@@ -483,10 +484,10 @@
+                 IDLE: if(line_start && game_id==0 && vpos<255) begin
+                     render_y<=vpos+10'd1;render_x<=0;pass<=BG0;
+                     slot_valid[~vpos[0]]<=0;slot_tag[~vpos[0]]<=vpos+10'd1;
+-                    sx0_l<={scrollx0_f[15:8]+{7'd0,board_flip_f},scrollx0_f[7:0]};
+-                    sy0_l<=scrolly0_f+(board_flip_f ? 16'd256 : 16'd0);
+-                    sx1_l<=scrollx1_f+(board_flip_f ? 16'd256 : 16'd0);
+-                    sy1_l<=scrolly1_f+(board_flip_f ? 16'd256 : 16'd0);
++                    sx0_l<=scrollx0_f;
++                    sy0_l<=scrolly0_f;
++                    sx1_l<=scrollx1_f;
++                    sy1_l<=scrolly1_f;
+                     intensity_l<=intensity_f;flip_l<=board_flip_f^user_flip_180;bg1_enable<=bg_status[0];
+                     candidate_index<=0;state<=TILE_BEGIN;
+                 end
+--- a/cores/argus/rtl/video/argus_video_rom_cache.sv
++++ b/cores/argus/rtl/video/argus_video_rom_cache.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-Argus_20261213b): 15.23 kHz retime, terrain right while flipped, added 30 pixel sync adjust
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Read-only aligned ROM cache, invalidated on game reset/load completion.
+ module argus_video_rom_cache #(
+@@ -154,9 +155,9 @@
+     logic [2:0] glyph_y;
+     wire window_dirty=window_scroll!=scroll_x || window_flip!=flip;
+     always_comb begin
+-        sx=window_flip ? 10'd511+{2'd0,window_scroll[7:0]}-{1'b0,window_column,4'd0}
++        sx=window_flip ? 10'd255+{2'd0,window_scroll[7:0]}-{1'b0,window_column,4'd0}
+                        : {2'd0,window_scroll[7:0]}+{1'b0,window_column,4'd0};
+-        tile_byte={1'b0,({(window_scroll[15:8]+{7'd0,window_flip}),9'd0}+
++        tile_byte={1'b0,({window_scroll[15:8],9'd0}+
+                          {6'd0,sx[9:4],5'd0})};
+         tile_byte=tile_byte<<1;
+         v1_byte={tile_byte[17:4],1'b0};
+--- a/cores/argus/rtl/video/valtric/argus_video_valtric.sv
++++ b/cores/argus/rtl/video/valtric/argus_video_valtric.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-Argus_20261213b): 15.23 kHz retime, terrain right while flipped, added 30 pixel sync adjust
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Valtric scanline renderer. MAME 0.289 argus_v.cpp is the functional reference.
+ module argus_video_valtric #(
+@@ -278,8 +279,8 @@
+     assign sp_take=state==SPR_WAIT && sp_count!=0;
+     assign sp_push=sp_active && sp_state==SP_HOLD && sp_count<4;
+     assign sprite_read_index=sp_active ? sp_index : pf_index;
+-    assign next_y = vpos==10'd249 ? 10'd0 : vpos+10'd1;
+-    assign tp_future_y=vpos>=248 ? vpos-10'd248 : vpos+10'd2;
++    assign next_y = vpos==10'd281 ? 10'd0 : vpos+10'd1; // retime: 282-line raster
++    assign tp_future_y=vpos>=280 ? vpos-10'd280 : vpos+10'd2; // retime: 282-line raster
+     assign tp_access=RAW_OBJECT_STORE && (state==IDLE || sp_active);
+     assign tp_map_addr=tp_text ? {tp_column,tp_tx_y[7:3],1'b0} :
+                                       {5'(tp_bg_column+tp_column),tp_bg_y[8:4],1'b0};

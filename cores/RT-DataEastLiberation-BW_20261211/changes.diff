@@ -1,0 +1,666 @@
+--- a/Arcade-DataEastLiberation.sv
++++ b/Arcade-DataEastLiberation.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-DataEastLiberation-BW_20261211): B-Wings cocktail flip bit XOR the OSD Flip Screen
+ //============================================================================
+ // DataEastLiberation — universal Liberation / B-Wings / DECO Cassette core
+ //
+@@ -183,6 +184,7 @@
+   "H0P1O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+   "H0P1O[3:2],Rotation,Native,90 CW,90 CCW,Horizontal;",
+   "H0P1O[4],Rotate 180,Off,On;",
++  "P1O[13],Flip Screen (board),Off,On;",
+   "H0P1O[11:9],Scaling,Normal,V-Integer,HV-Integer,HV-Integer-;",
+   "H4P1O[12],HV Integer rounding,Down,Up;",
+   "H0P1O[17:15],Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+@@ -954,6 +956,7 @@
+   .p3             ( in3              ),
+   .dsw1           ( sw[0]            ),
+   .dsw2           ( sw[1]            ),
++  .osd_flip       ( status[13]       ),
+   .tilt           ( tilt             ),
+   .pause          ( engine_pause     ),
+   .hs_active      ( hs_bus_active && select_liberation ),
+@@ -989,6 +992,7 @@
+   .reset          ( reset | core_download | ~boot_ready | ~select_bwing ),
+   .clk_sys        ( clk_sys          ),
+   .pause          ( engine_pause     ),
++  .osd_flip       ( status[13]       ),
+   .hs_active      ( hs_bus_active && select_bwing ),
+   .hs_addr        ( hs_addr          ),
+   .hs_wr          ( hs_wr            ),
+--- a/rtl/liberation_core.sv
++++ b/rtl/liberation_core.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-DataEastLiberation-BW_20261211): B-Wings cocktail flip bit XOR the OSD Flip Screen
+ //============================================================================
+ // Yellow Cab / Kamikaze Cabbie core bus
+ // Maps: liberate_map + kamikcab_io_map + yellowcb $A000 IN0
+@@ -20,6 +21,7 @@
+   input       [7:0] p3,
+   input       [7:0] dsw1,
+   input       [7:0] dsw2,
++  input             osd_flip,
+   input             tilt,
+ 
+   input             pause,
+@@ -227,6 +229,7 @@
+ video u_video(
+   .clk_sys(clk_sys), .reset(reset),
+   .game_variant(game_variant),
++  .osd_flip(osd_flip),
+   .cpu_ab(m_ab), .cpu_dout(m_dout), .rw(m_rw || !cpu_run),
+   .color_cs(color_cs), .video_cs(video_cs), .sprite_cs(sprite_cs),
+   .pro_palette_cs(pro_palette_cs), .pro_bg_cs(pro_bg_cs),
+--- a/rtl/video/video.sv
++++ b/rtl/video/video.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-DataEastLiberation-BW_20261211): B-Wings cocktail flip bit XOR the OSD Flip Screen
+ //============================================================================
+ // boomrang video (MAME liberate_v.cpp screen_update_boomrang)
+ //
+@@ -9,7 +10,8 @@
+ //
+ // GFX ROMs are split so that one pixel never needs more than one read from any
+ // single block:
+-//   gfx1 -> 3 x 16K plane BRAMs (MAME RGN_FRAC(1,3) planes at 0/0x4000/0x8000).
++//   gfx1 -> 3 x 24K plane BRAMs (normalized RGN_FRAC(1,3) slots at
++//           0/0x6000/0xC000). Yellow Cab and Boomer Rang'r pad each 16K plane.
+ //           Port A serves the FG, port B the sprite engine.
+ //   gfx2 -> 3 x 8K bank BRAMs, which is exactly how MAME's tiles1/tiles2
+ //           layouts carve the region up:
+@@ -27,6 +29,8 @@
+ module video (
+   input             clk_sys,
+   input             reset,
++  input       [7:0] game_variant,
++  input             osd_flip,
+ 
+   input      [15:0] cpu_ab,
+   input       [7:0] cpu_dout,
+@@ -34,6 +38,9 @@
+   input             color_cs,
+   input             video_cs,
+   input             sprite_cs,
++  input             pro_palette_cs,
++  input             pro_bg_cs,
++  input             pro_char_cs,
+ 
+   input       [7:0] io_ram0,
+   input       [7:0] io_ram1,
+@@ -67,11 +74,16 @@
+ 
+   output      [7:0] color_dout,
+   output      [7:0] video_dout,
+-  output      [7:0] sprite_dout
++  output      [7:0] sprite_dout,
++  output      [7:0] pro_palette_dout,
++  output      [7:0] pro_bg_dout,
++  output      [7:0] pro_char_dout
+ );
+ 
+ wire [8:0] h, v;
+ wire [2:0] dot;
++wire is_liberate = (game_variant == 8'h01);
++wire is_prosport = (game_variant == 8'h03);
+ 
+ hvgen u_hv(
+   .clk_sys ( clk_sys ),
+@@ -89,9 +101,7 @@
+ //--------------------------------------------------------------------------
+ // ioctl decode
+ //--------------------------------------------------------------------------
+-reg ioctl_wr_d;
+-always @(posedge clk_sys) ioctl_wr_d <= ioctl_wr;
+-wire ioctl_stb = ioctl_download && ioctl_wr && !ioctl_wr_d;
++wire ioctl_stb = ioctl_download && ioctl_wr;
+ 
+ wire in_gfx1  = (ioctl_addr >= GFX1_BASE)  && (ioctl_addr < GFX1_BASE  + GFX1_SIZE);
+ wire in_gfx2  = (ioctl_addr >= GFX2_BASE)  && (ioctl_addr < GFX2_BASE  + GFX2_SIZE);
+@@ -101,23 +111,72 @@
+ wire [26:0] gfx2_off = ioctl_addr - GFX2_BASE[26:0];   // 0..0x7FFF (0x6000 used)
+ wire [26:0] usr1_off = ioctl_addr - USER1_BASE[26:0];  // 0..0x3FFF
+ 
+-wire [1:0]  gfx1_plane = gfx1_off[15:14];   // 3 x 16K
+-wire [13:0] gfx1_a     = gfx1_off[13:0];
++wire [1:0]  gfx1_plane = (gfx1_off < 27'h06000) ? 2'd0 :
++                         (gfx1_off < 27'h0C000) ? 2'd1 : 2'd2;
++wire [26:0] gfx1_plane_off = (gfx1_plane == 2'd0) ? gfx1_off :
++                              (gfx1_plane == 2'd1) ? (gfx1_off - 27'h06000) :
++                                                    (gfx1_off - 27'h0C000);
++wire [14:0] gfx1_a = gfx1_plane_off[14:0];
+ wire [1:0]  gfx2_bank  = gfx2_off[14:13];   // 3 x 8K
+ wire [12:0] gfx2_a     = gfx2_off[12:0];
+ 
+ //--------------------------------------------------------------------------
+ // Scroll / control
+ //--------------------------------------------------------------------------
+-wire [7:0] scrollx    = io_ram0;
+-wire [7:0] scrolly    = io_ram1;
+-wire       bg_disable = io_ram6[2];
+-wire [1:0] bg_color   = io_ram6[5:4];
+-wire       flip       = io_ram6[0];
+-
+-// Screen flip is modelled the way MAME's flip_screen_set does for tilemaps:
+-// mirror the scan coordinate. Sprites are NOT flipped here -- MAME's
+-// boomrang_draw_sprites applies flip to sx/sy itself.
++// Liberation clears and rebuilds foreground borders during active scanout.
++// Capture its display state at VBLANK so one output frame cannot mix the
++// cleared map, restored borders and background-enable bit from different times.
++reg [7:0] frame_io [0:6];
++reg [9:0] frame_copy_addr, frame_copy_addr_d;
++reg frame_copy_busy, frame_copy_we, frame_valid;
++wire frame_start = is_liberate && h == 9'd0 && v == 9'd248 && dot == 3'd0;
++wire [7:0] io_ram0_render = is_liberate ? frame_io[0] : io_ram0;
++wire [7:0] io_ram1_render = is_liberate ? frame_io[1] : io_ram1;
++wire [7:0] io_ram2_render = is_liberate ? frame_io[2] : io_ram2;
++wire [7:0] io_ram3_render = is_liberate ? frame_io[3] : io_ram3;
++wire [7:0] io_ram4_render = is_liberate ? frame_io[4] : io_ram4;
++wire [7:0] io_ram5_render = is_liberate ? frame_io[5] : io_ram5;
++wire [7:0] io_ram6_render = is_liberate ? frame_io[6] : io_ram6;
++always @(posedge clk_sys) begin
++  if (reset) begin
++    frame_copy_addr <= 10'd0;
++    frame_copy_addr_d <= 10'd0;
++    frame_copy_busy <= 1'b0;
++    frame_copy_we <= 1'b0;
++    frame_valid <= 1'b0;
++    for (int i = 0; i < 7; i++) frame_io[i] <= 8'd0;
++  end else begin
++    frame_copy_we <= frame_copy_busy;
++    if (frame_copy_busy) begin
++      frame_copy_addr_d <= frame_copy_addr;
++      if (frame_copy_addr == 10'd1023) frame_copy_busy <= 1'b0;
++      else frame_copy_addr <= frame_copy_addr + 10'd1;
++    end
++    if (frame_start) begin
++      frame_copy_busy <= 1'b1;
++      frame_copy_addr <= 10'd0;
++      frame_io[0] <= io_ram0;
++      frame_io[1] <= io_ram1;
++      frame_io[2] <= io_ram2;
++      frame_io[3] <= io_ram3;
++      frame_io[4] <= io_ram4;
++      frame_io[5] <= io_ram5;
++      frame_io[6] <= io_ram6;
++    end
++    if (frame_copy_we && frame_copy_addr_d == 10'd1023) frame_valid <= 1'b1;
++  end
++end
++
++wire [8:0] scrollx    = is_prosport ? {io_ram0_render[1], io_ram1_render} : {1'b0, io_ram0_render};
++wire [8:0] scrolly    = is_prosport ? {io_ram0_render[3], 8'h00}   : {1'b0, io_ram1_render};
++wire       bg_disable = io_ram6_render[2];
++wire [1:0] bg_color   = io_ram6_render[5:4];
++// OSD Flip Screen toggles the board flip register the game writes for cocktail player 2
++wire       flip       = (is_prosport ? io_ram0_render[7] : io_ram6_render[0]) ^ osd_flip;
++
++// Screen flip mirrors the scan coordinate for every tile layer (whole tile
++// map, including the pixels inside each tile). Sprites are not flipped here:
++// their sx/sy/fx/fy are flipped in the sprite engine below.
+ wire [7:0] fx = flip ? (8'd255 - h[7:0]) : h[7:0];
+ wire [7:0] fy = flip ? (8'd255 - v[7:0]) : v[7:0];
+ 
+@@ -128,22 +187,34 @@
+ wire [4:0] fg_row = fy[7:3];
+ wire [9:0] fg_idx = { (5'd31 - fg_col), fg_row };
+ 
+-wire [7:0] fg_lo, fg_hi;     // videoram / colorram, valid from dot 1
++wire [7:0] fg_live_lo, fg_live_hi, fg_frame_lo, fg_frame_hi;
++wire [7:0] fg_lo = is_liberate ? fg_frame_lo : fg_live_lo;
++wire [7:0] fg_hi = is_liberate ? fg_frame_hi : fg_live_hi;
++// Foreground map data is valid from dot 1.
+ reg  [7:0] fg_p0, fg_p1, fg_p2;
+ 
+ // MAME get_fix_tile_info: tile = videoram + (colorram << 8), gfx(0) has 2048
+ // elements so only colorram[2:0] survives; color = (colorram & 0x70) >> 4, but
+ // the 32-byte PROM is 4 banks of 8 pens, so only 2 bits can address anything.
+-wire [10:0] fg_code = { fg_hi[2:0], fg_lo };
++wire [10:0] fg_code = is_prosport ? {1'b0, fg_hi[1:0], fg_lo}
++                                  : {fg_hi[2:0], fg_lo};
+ wire  [1:0] fg_pal  = fg_hi[5:4];
+-wire  [2:0] fg_py   = flip ? (3'd7 - fy[2:0]) : fy[2:0];
+-wire  [2:0] fg_px   = flip ? (3'd7 - fx[2:0]) : fx[2:0];
+-wire [13:0] fg_gaddr = { fg_code, fg_py };    // code*8 + py
++// fx/fy are already the flipped scan coordinates, so the pixel inside the tile
++// is flipped by them too (the board inverts its H/V counters). Flipping
++// fg_px/fg_py a second time left FG glyphs unmirrored when flip was set.
++wire  [2:0] fg_py   = fy[2:0];
++wire  [2:0] fg_px   = fx[2:0];
++wire [14:0] pro_gfx_base = (io_ram0_render[5:4] == 2'd1) ? 15'h2000 :
++                            (io_ram0_render[5:4] == 2'd2) ? 15'h0000 : 15'h4000;
++wire [14:0] fg_local_addr = {1'b0, fg_code, fg_py}; // code*8 + py
++wire [14:0] fg_gaddr = is_prosport ? (pro_gfx_base + fg_local_addr)
++                                   : fg_local_addr;
+ 
+ // MAME drawgfx: bit = 0x80 >> (bitnum & 7), i.e. MSB first
+ wire [2:0] fg_bit = 3'd7 - fg_px;
+ wire [2:0] fg_pix = { fg_p2[fg_bit], fg_p1[fg_bit], fg_p0[fg_bit] };
+-wire [5:0] fg_pen = (fg_pix == 3'd0) ? 6'd32 : {1'b0, fg_pal, fg_pix};
++wire [5:0] fg_pen = (fg_pix == 3'd0) ? 6'd32 :
++                    is_prosport ? {3'b001, fg_pix} : {1'b0, fg_pal, fg_pix};
+ 
+ //--------------------------------------------------------------------------
+ // BG: 16x16 from gfx2 via the user1 page table
+@@ -160,8 +231,8 @@
+ // Substituting the two calls above:
+ //   map_x = screen_x + (-io_ram[0]) = screen_x - io_ram[0]
+ //   map_y = screen_y + ( io_ram[1]) = screen_y + io_ram[1]
+-wire [8:0] bmap_x = {1'b0, fx} - {1'b0, scrollx};
+-wire [8:0] bmap_y = {1'b0, fy} + {1'b0, scrolly};
++wire [8:0] bmap_x = {1'b0, fx} - scrollx;
++wire [8:0] bmap_y = {1'b0, fy} + scrolly;
+ wire [4:0] bg_col = bmap_x[8:4];
+ wire [4:0] bg_row = bmap_y[8:4];
+ wire [3:0] bg_lx  = bmap_x[3:0];
+@@ -175,8 +246,8 @@
+                    + {1'b0, bg_col[4], 8'd0};
+ 
+ // get_back_tile_info page select from io_ram[2..5]
+-wire [7:0] bg_page = bg_tidx[8] ? (bg_tidx[9] ? io_ram5 : io_ram4)
+-                                : (bg_tidx[9] ? io_ram3 : io_ram2);
++wire [7:0] bg_page = bg_tidx[8] ? (bg_tidx[9] ? io_ram5_render : io_ram4_render)
++                                : (bg_tidx[9] ? io_ram3_render : io_ram2_render);
+ wire [13:0] u1_addr = { bg_page[5:0], bg_tidx[7:0] };  // user1 is 16K
+ 
+ wire [7:0] bg_tile;          // valid from dot 1
+@@ -196,6 +267,26 @@
+                       bg_bank3 ? bg_c[bg_bit_l] : bg_c[bg_bit_h] };
+ 
+ wire [5:0] bg_pen_val = {1'b0, bg_color, bg_pix};
++wire [7:0] gfx2_q [0:2];
++
++// Pro Sports owns its 32x32 background map in RAM. Each byte's high nibble is
++// a tile number; back_scan bit 3 supplies the position-dependent +$10 bank and
++// IO[0].5 supplies the Pro Bowling +$20 bank.
++wire [7:0] pro_bg_tile;
++wire [5:0] pro_bg_code = {io_ram0_render[5], bg_tidx[3], pro_bg_tile[7:4]};
++wire [12:0] pro_bg_addr0 = {pro_bg_code, 6'd0}
++                              + {7'd0, (2'd3 - bg_lx[3:2]), 4'd0}
++                              + {9'd0, bg_ly};
++wire [12:0] pro_bg_addr1 = 13'h1000 + pro_bg_addr0;
++// MAME pro_tiles planes, MSB first: { 4, 0, RGN_FRAC(1,2)+4 }. The first-half
++// "+4" plane is pen bit 2 and the second-half plane is pen bit 0. Swapping
++// them leaves the symmetric pens 0/2/5/7 intact (the bowling lane stripes) but
++// turns pen 4/6 into 1/3, which blacked out the orange lane floor.
++wire [2:0] pro_bg_bit = 3'd3 - {1'b0, bg_lx[1:0]};
++wire [2:0] pro_bg_pix = {gfx2_q[0][pro_bg_bit],
++                         gfx2_q[0][pro_bg_bit + 3'd4],
++                         gfx2_q[1][pro_bg_bit]};
++wire [5:0] pro_bg_pen = {3'b000, pro_bg_pix};
+ 
+ // MAME set_transmask(0, fgmask=0x0001, bgmask=0x007e); tilemap.cpp:574-583 --
+ // a SET mask bit marks the pen TRANSPARENT for that layer. So LAYER1 (the
+@@ -210,14 +301,39 @@
+ bram_tdp #(.DW(8), .AW(10)) u_colorram (
+   .clk(clk_sys),
+   .a_addr(cpu_ab[9:0]), .a_din(cpu_dout), .a_we(color_cs && !rw), .a_dout(color_dout),
+-  .b_addr(fg_idx),      .b_din(8'd0),     .b_we(1'b0),            .b_dout(fg_hi)
++  .b_addr(frame_copy_busy ? frame_copy_addr : fg_idx),
++  .b_din(8'd0), .b_we(1'b0), .b_dout(fg_live_hi)
+ );
+ 
+ bram_tdp #(.DW(8), .AW(10)) u_videoram (
+   .clk(clk_sys),
+   .a_addr(cpu_ab[9:0]), .a_din(cpu_dout), .a_we(video_cs && !rw), .a_dout(video_dout),
+-  .b_addr(fg_idx),      .b_din(8'd0),     .b_we(1'b0),            .b_dout(fg_lo)
+-);
++  .b_addr(frame_copy_busy ? frame_copy_addr : fg_idx),
++  .b_din(8'd0), .b_we(1'b0), .b_dout(fg_live_lo)
++);
++
++bram_sdp #(.DW(8), .AW(10)) u_frame_colorram (
++  .clk(clk_sys), .wr_addr(frame_copy_addr_d), .wr_din(fg_live_hi),
++  .wr_en(frame_copy_we), .rd_addr(fg_idx), .rd_dout(fg_frame_hi)
++);
++bram_sdp #(.DW(8), .AW(10)) u_frame_videoram (
++  .clk(clk_sys), .wr_addr(frame_copy_addr_d), .wr_din(fg_live_lo),
++  .wr_en(frame_copy_we), .rd_addr(fg_idx), .rd_dout(fg_frame_lo)
++);
++
++bram_tdp #(.DW(8), .AW(10)) u_pro_bg_vram (
++  .clk(clk_sys),
++  .a_addr(cpu_ab[9:0]), .a_din(cpu_dout),
++  .a_we(pro_bg_cs && !rw), .a_dout(pro_bg_dout),
++  .b_addr(bg_tidx), .b_din(8'd0), .b_we(1'b0), .b_dout(pro_bg_tile)
++);
++
++// The programmable BGR233 palette is mirrored at $0200/$2200. Only the first
++// 32 entries are addressable and the renderer uses pens 0-15.
++reg [7:0] pro_palette [0:31];
++always @(posedge clk_sys)
++  if (pro_palette_cs && !rw) pro_palette[cpu_ab[4:0]] <= cpu_dout;
++assign pro_palette_dout = pro_palette[cpu_ab[4:0]];
+ 
+ //--------------------------------------------------------------------------
+ // Sprite RAM: 512 entries x 4 bytes, held as 4 byte-lanes so the sprite engine
+@@ -225,16 +341,26 @@
+ //--------------------------------------------------------------------------
+ wire [8:0] sp_slot_rd;
+ wire [7:0] spr_q [0:3];
++wire [7:0] spr_live_q [0:3];
++wire [31:0] spr_frame_q;
++bram_sdp #(.DW(32), .AW(9)) u_frame_sprites (
++  .clk(clk_sys), .wr_addr(frame_copy_addr_d[8:0]),
++  .wr_din({spr_live_q[3], spr_live_q[2], spr_live_q[1], spr_live_q[0]}),
++  .wr_en(frame_copy_we && !frame_copy_addr_d[9]),
++  .rd_addr(sp_slot_rd), .rd_dout(spr_frame_q)
++);
+ wire [7:0] spr_cpu_q [0:3];
+ 
+ genvar gi;
+ generate
+   for (gi = 0; gi < 4; gi = gi + 1) begin : g_spr
++    assign spr_q[gi] = is_liberate ? spr_frame_q[gi*8 +: 8] : spr_live_q[gi];
+     bram_tdp #(.DW(8), .AW(9)) u_spr (
+       .clk(clk_sys),
+       .a_addr(cpu_ab[10:2]), .a_din(cpu_dout),
+       .a_we(sprite_cs && !rw && (cpu_ab[1:0] == gi[1:0])), .a_dout(spr_cpu_q[gi]),
+-      .b_addr(sp_slot_rd),   .b_din(8'd0), .b_we(1'b0), .b_dout(spr_q[gi])
++      .b_addr(frame_copy_busy ? frame_copy_addr[8:0] : sp_slot_rd),
++      .b_din(8'd0), .b_we(1'b0), .b_dout(spr_live_q[gi])
+     );
+   end
+ endgenerate
+@@ -244,13 +370,22 @@
+ //--------------------------------------------------------------------------
+ // GFX ROMs
+ //--------------------------------------------------------------------------
+-wire [13:0] sp_gaddr;
++wire [14:0] sp_gaddr;
++wire [12:0] pro_sp_gaddr;
+ wire [7:0]  fg_pq [0:2];
+ wire [7:0]  sp_pq [0:2];
++wire [7:0]  dyn_fg_q [0:2];
++wire [7:0]  dyn_sp_q [0:2];
++
++wire [1:0] pro_char_plane = (cpu_ab < 16'h1000) ? 2'd0 :
++                            (cpu_ab < 16'h1800) ? 2'd1 : 2'd2;
++wire [12:0] pro_char_addr = 13'h0800 + {2'b00, cpu_ab[10:0]};
++wire [12:0] dyn_a_addr = ioctl_download ? gfx1_plane_off[12:0] :
++                         pro_char_cs ? pro_char_addr : fg_local_addr[12:0];
+ 
+ generate
+   for (gi = 0; gi < 3; gi = gi + 1) begin : g_gfx1
+-    bram_tdp #(.DW(8), .AW(14)) u_g1 (
++    bram_tdp #(.DW(8), .AW(15), .DEPTH(24576)) u_g1 (
+       .clk(clk_sys),
+       // Port A: FG fetch, plus the ioctl download (CPUs are held during load)
+       .a_addr(ioctl_download ? gfx1_a : fg_gaddr),
+@@ -263,14 +398,36 @@
+   end
+ endgenerate
+ 
+-wire [7:0] gfx2_q [0:2];
++// Pro Golf can rewrite the middle 2K of each selected graphics plane through
++// $0800-$1fff. Keep a dedicated dual-port copy of the golf bank so foreground
++// and sprite reads remain concurrent.
++generate
++  for (gi = 0; gi < 3; gi = gi + 1) begin : g_dyn_gfx
++    bram_tdp #(.DW(8), .AW(13)) u_dyn (
++      .clk(clk_sys),
++      .a_addr(dyn_a_addr), .a_din(ioctl_download ? ioctl_dout : cpu_dout),
++      .a_we((ioctl_stb && in_gfx1 && (gfx1_plane == gi[1:0]) &&
++             (gfx1_plane_off >= 27'h04000)) ||
++            (pro_char_cs && !rw && (pro_char_plane == gi[1:0]))),
++      .a_dout(dyn_fg_q[gi]),
++      .b_addr(pro_sp_gaddr), .b_din(8'd0), .b_we(1'b0), .b_dout(dyn_sp_q[gi])
++    );
++  end
++endgenerate
++
++assign pro_char_dout = dyn_fg_q[pro_char_plane];
++
+ generate
+   for (gi = 0; gi < 3; gi = gi + 1) begin : g_gfx2
++    wire [12:0] rd_addr = is_prosport ? ((gi == 1) ? pro_bg_addr1 : pro_bg_addr0)
++                                        : bg_gaddr;
+     bram_sdp #(.DW(8), .AW(13)) u_g2 (
+       .clk(clk_sys),
+       .wr_addr(gfx2_a), .wr_din(ioctl_dout),
+-      .wr_en(ioctl_stb && in_gfx2 && (gfx2_bank == gi[1:0])),
+-      .rd_addr(bg_gaddr), .rd_dout(gfx2_q[gi])
++      .wr_en(ioctl_stb && in_gfx2 &&
++             (is_prosport ? ((gfx2_off < 27'h02000) && (gi < 2)) :
++                            (gfx2_bank == gi[1:0]))),
++      .rd_addr(rd_addr), .rd_dout(gfx2_q[gi])
+     );
+   end
+ endgenerate
+@@ -293,9 +450,9 @@
+ //--------------------------------------------------------------------------
+ always @(posedge clk_sys) begin
+   if (dot == 3'd3) begin
+-    fg_p0 <= fg_pq[0];
+-    fg_p1 <= fg_pq[1];
+-    fg_p2 <= fg_pq[2];
++    fg_p0 <= (is_prosport && io_ram0_render[6]) ? dyn_fg_q[0] : fg_pq[0];
++    fg_p1 <= (is_prosport && io_ram0_render[6]) ? dyn_fg_q[1] : fg_pq[1];
++    fg_p2 <= (is_prosport && io_ram0_render[6]) ? dyn_fg_q[2] : fg_pq[2];
+     bg_a  <= gfx2_q[0];
+     bg_b  <= gfx2_q[1];
+     bg_c  <= gfx2_q[2];
+@@ -326,7 +483,7 @@
+ reg [7:0] sp_sx;
+ reg [7:0] sp_sy0, sp_sy1;
+ reg [3:0] sp_ly;
+-reg       sp_fy, sp_multi, sp_pri, sp_color;
++reg       sp_fx, sp_fy, sp_multi, sp_pri, sp_color;
+ 
+ reg [7:0] sp_left [0:2];
+ reg [7:0] sp_right[0:2];
+@@ -360,23 +517,40 @@
+ wire [7:0] s3 = spr_q[3];
+ 
+ assign sp_slot_rd = sp_slot[8:0];
+-assign sp_gaddr   = { sp_code_cur, 5'd0 } + { 9'd0, (sp_fetch_cnt == 3'd0) ? 5'd16 : 5'd0 }
+-                  + { 10'd0, sp_ly };
+-
+-// MAME boomrang_draw_sprites, in source order
+-wire       e_active = (s0[0] == 1'b1);
+-wire       e_multi  = s0[4];
++assign pro_sp_gaddr = {sp_code_cur[7:0], 5'd0}
++                    + {8'd0, (sp_fetch_cnt == 3'd0) ? 5'd16 : 5'd0}
++                    + {9'd0, sp_ly};
++assign sp_gaddr   = is_prosport ? (pro_gfx_base + {2'b00, pro_sp_gaddr}) :
++                    ({1'b0, sp_code_cur, 5'd0}
++                    + {10'd0, (sp_fetch_cnt == 3'd0) ? 5'd16 : 5'd0}
++                    + {11'd0, sp_ly});
++
++// MAME liberate_draw_sprites / boomrang_draw_sprites, selected per variant.
++wire       e_active = is_liberate ? 1'b1 : (s0[0] == 1'b1);
++wire       e_multi  = is_prosport ? 1'b0 : s0[4];
++// Pro Sports' driver/hardware sequence samples bit 4 for the +16 Y-origin
++// adjustment and only then disables the second 16x16 half.  It therefore
++// remains a single-height sprite, but bit 4 still changes its position.
++wire       e_multi_y = is_prosport ? s0[4] : e_multi;
+ wire       e_fy     = s0[1];
+-wire [8:0] e_code   = { s0[7:5], s1 };          // code %= 512 in MAME
+-wire [7:0] e_sy_pre = e_multi ? (s2 + 8'd16) : s2;
+-wire [7:0] e_sy_n   = 8'd240 - e_sy_pre;
++wire       e_fx     = (is_liberate || is_prosport) ? s0[2] : 1'b0;
++wire [8:0] e_code   = is_prosport ? {1'b0, s1} :
++                      is_liberate ? {s0[5], s1} : {s0[7:5], s1};
++wire [7:0] e_sy_boom = 8'd240 - (e_multi_y ? (s2 + 8'd16) : s2);
++wire [7:0] e_sy_lib  = (8'd240 - s2) - ((e_multi && !e_fy) ? 8'd16 : 8'd0);
++wire [7:0] e_sy_n   = is_liberate ? e_sy_lib : e_sy_boom;
+ wire [7:0] e_sx_n   = 8'd240 - s3;
+-// code/code2 swap uses the PRE-flip fy
+-wire [8:0] e_code_a = (e_fy && e_multi) ? (e_code + 9'd1) : e_code;
+-wire [8:0] e_code_b = (e_fy && e_multi) ? e_code          : (e_code + 9'd1);
++// Boomer Rang'r swaps the two codes for a flipped double-height sprite;
++// Liberation always draws code then code+1 and changes their Y placement.
++wire [8:0] e_code_a = (!is_liberate && e_fy && e_multi) ? (e_code + 9'd1) : e_code;
++wire [8:0] e_code_b = (!is_liberate && e_fy && e_multi) ? e_code : (e_code + 9'd1);
+ wire [7:0] e_sy     = flip ? (8'd240 - e_sy_n) : e_sy_n;
+ wire [7:0] e_sx     = flip ? (8'd240 - e_sx_n) : e_sx_n;
+-wire [7:0] e_sy2    = flip ? (e_sy - 8'd16)    : (e_sy + 8'd16);
++wire [7:0] e_sy2_lib = flip ? (e_fy ? (e_sy + 8'd16) : (e_sy - 8'd16))
++                             : (e_fy ? (e_sy - 8'd16) : (e_sy + 8'd16));
++wire [7:0] e_sy2    = is_liberate ? e_sy2_lib
++                                  : (flip ? (e_sy - 8'd16) : (e_sy + 8'd16));
++wire       e_fx_f   = flip ? ~e_fx : e_fx;
+ wire       e_fy_f   = flip ? ~e_fy : e_fy;
+ 
+ // 9-bit so a sprite near the bottom is clipped, not wrapped (MAME clips)
+@@ -386,8 +560,9 @@
+ wire       hit1 = e_multi && (dy1 < 9'd16);
+ 
+ wire [8:0] draw_x = {1'b0, sp_sx} + {5'd0, sp_px[3:0]};
+-wire [2:0] sp_bit = 3'd7 - sp_px[2:0];
+-wire [2:0] sp_pix = sp_px[3]
++wire [3:0] sp_src_x = sp_fx ? (4'd15 - sp_px[3:0]) : sp_px[3:0];
++wire [2:0] sp_bit = 3'd7 - sp_src_x[2:0];
++wire [2:0] sp_pix = sp_src_x[3]
+    ? { sp_right[2][sp_bit], sp_right[1][sp_bit], sp_right[0][sp_bit] }
+    : { sp_left [2][sp_bit], sp_left [1][sp_bit], sp_left [0][sp_bit] };
+ 
+@@ -425,8 +600,10 @@
+       SP_SCAN1: begin
+         if (e_active && (hit0 || hit1)) begin
+           sp_multi <= e_multi;
+-          sp_pri   <= s0[3];
+-          sp_color <= s0[2];
++          sp_pri   <= (is_liberate || is_prosport) ? 1'b0 : s0[3];
++          sp_color <= is_prosport ? 1'b1 :
++                      is_liberate ? s1[3] : s0[2];
++          sp_fx    <= e_fx_f;
+           sp_fy    <= e_fy_f;
+           sp_sx    <= e_sx;
+           sp_sy0   <= e_sy;
+@@ -457,14 +634,14 @@
+       // 2: right data in.
+       SP_FETCH: begin
+         if (sp_fetch_cnt == 3'd1) begin
+-          sp_left[0] <= sp_pq[0];
+-          sp_left[1] <= sp_pq[1];
+-          sp_left[2] <= sp_pq[2];
++          sp_left[0] <= (is_prosport && io_ram0_render[6]) ? dyn_sp_q[0] : sp_pq[0];
++          sp_left[1] <= (is_prosport && io_ram0_render[6]) ? dyn_sp_q[1] : sp_pq[1];
++          sp_left[2] <= (is_prosport && io_ram0_render[6]) ? dyn_sp_q[2] : sp_pq[2];
+         end
+         if (sp_fetch_cnt == 3'd2) begin
+-          sp_right[0] <= sp_pq[0];
+-          sp_right[1] <= sp_pq[1];
+-          sp_right[2] <= sp_pq[2];
++          sp_right[0] <= (is_prosport && io_ram0_render[6]) ? dyn_sp_q[0] : sp_pq[0];
++          sp_right[1] <= (is_prosport && io_ram0_render[6]) ? dyn_sp_q[1] : sp_pq[1];
++          sp_right[2] <= (is_prosport && io_ram0_render[6]) ? dyn_sp_q[2] : sp_pq[2];
+           sp_px       <= 5'd0;
+           sp_st       <= SP_DRAW;
+         end
+@@ -502,31 +679,58 @@
+ end
+ 
+ //--------------------------------------------------------------------------
+-// Composite (MAME screen_update_boomrang order)
++// Composite (MAME screen_update_liberate / screen_update_boomrang order)
+ //--------------------------------------------------------------------------
+ reg [5:0] pen;
+ always @* begin
+-  if (bg_disable)         pen = 6'd32;
+-  else if (bg_l1_hit)     pen = bg_pen_val;
+-  else                    pen = 6'd32;
+-
+-  if (sp_hi_pen != 6'd32) pen = sp_hi_pen;
+-  if (bg_l0_hit)          pen = bg_pen_val;
+-  if (sp_lo_pen != 6'd32) pen = sp_lo_pen;
+-  if (fg_pen   != 6'd32)  pen = fg_pen;
++  if (is_prosport) begin
++    pen = pro_bg_pen;
++    if (fg_pen    != 6'd32) pen = fg_pen;
++    if (sp_lo_pen != 6'd32) pen = sp_lo_pen;
++  end else if (is_liberate) begin
++    pen = bg_disable ? 6'd32 : bg_pen_val;
++    if (sp_lo_pen != 6'd32) pen = sp_lo_pen;
++    if (fg_pen    != 6'd32) pen = fg_pen;
++  end else begin
++    if (bg_disable)         pen = 6'd32;
++    else if (bg_l1_hit)     pen = bg_pen_val;
++    else                    pen = 6'd32;
++
++    if (sp_hi_pen != 6'd32) pen = sp_hi_pen;
++    if (bg_l0_hit)          pen = bg_pen_val;
++    if (sp_lo_pen != 6'd32) pen = sp_lo_pen;
++    if (fg_pen    != 6'd32) pen = fg_pen;
++  end
++  if (is_liberate && !frame_valid) pen = 6'd32;
+ end
+ 
+ reg [5:0] pen_r;
+ always @(posedge clk_sys)
+   if (dot == 3'd6) pen_r <= pen;
+ 
++wire [3:0] prom_red, prom_green, prom_blue;
+ palette u_pal(
+   .clk(clk_sys),
+   .prom_wr(prom_wr),
+   .prom_addr(prom_addr),
+   .prom_data(prom_data),
+   .pen(pen_r),
+-  .red(red), .green(green), .blue(blue)
+-);
++  .red(prom_red), .green(prom_green), .blue(prom_blue)
++);
++
++wire [7:0] pro_pal_raw = pro_palette[pen_r[4:0]];
++wire [7:0] pro_pal_inv = ~pro_pal_raw;
++// Pro Sports uses the same inverted BGR233 resistor coding represented by
++// MAME's palette_device::write8. Convert with pal3bit/pal2bit-equivalent
++// weights instead of the old MSB replication, which produced coarse
++// 0,1,2,3,C,D,E,F and 0,3,C,F levels rather than the PCB's
++// 0,2,4,6,9,B,D,F and 0,5,A,F ladders.
++wire [3:0] pro_red   = {pro_pal_inv[2:0], pro_pal_inv[2]};
++wire [3:0] pro_green = {pro_pal_inv[5:3], pro_pal_inv[5]};
++wire [3:0] pro_blue  = {pro_pal_inv[7:6], pro_pal_inv[7:6]};
++
++assign red   = is_prosport ? ((pen_r >= 6'd32) ? 4'd0 : pro_red)   : prom_red;
++assign green = is_prosport ? ((pen_r >= 6'd32) ? 4'd0 : pro_green) : prom_green;
++assign blue  = is_prosport ? ((pen_r >= 6'd32) ? 4'd0 : pro_blue)  : prom_blue;
+ 
+ endmodule
+--- a/rtl/bwing/bwing_core.sv
++++ b/rtl/bwing/bwing_core.sv
+@@ -1,7 +1,9 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-DataEastLiberation-BW_20261211): B-Wings cocktail flip bit XOR the OSD Flip Screen
+ module bwing_core (
+   input             reset,
+   input             clk_sys,
+   input             pause,
++  input             osd_flip,
+   // Hi-score port: while hs_active the CPUs are paused and this port drives the main bus
+   input             hs_active,
+   input      [15:0] hs_addr,
+@@ -120,7 +122,7 @@
+ bwing_video u_video (
+   .clk_sys(clk_sys), .reset(reset),
+   .cpu_ab(cpu_m_ab), .cpu_dout(cpu_m_do), .cpu_rw(cpu_m_rw), .cpu_stb(cpu_m_stb),   // video RAM is never a hi-score target
+-  .mapmask(mapmask), .cpu_dout_mux(video_cpu_q),
++  .mapmask(mapmask), .osd_flip(osd_flip), .cpu_dout_mux(video_cpu_q),
+   .ioctl_download(ioctl_download), .ioctl_addr(ioctl_addr),
+   .ioctl_dout(ioctl_dout), .ioctl_stb(ioctl_stb),
+   .char_base(CHAR_BASE), .sprite_base(SPR_BASE),
+--- a/rtl/bwing/bwing_video.sv
++++ b/rtl/bwing/bwing_video.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-DataEastLiberation-BW_20261211): B-Wings cocktail flip bit XOR the OSD Flip Screen
+ module bwing_video (
+   input             clk_sys,
+   input             reset,
+@@ -6,6 +7,7 @@
+   input             cpu_rw,
+   input             cpu_stb,
+   input       [7:0] mapmask,
++  input             osd_flip,     // OSD Flip Screen (board): XOR into the cocktail latch
+   output reg  [7:0] cpu_dout_mux,
+   input             ioctl_download,
+   input      [26:0] ioctl_addr,
+@@ -32,7 +34,7 @@
+   .hcount(h), .vcount(v), .dot(dot), .ce_pix(ce_pix)
+ );
+ 
+-wire cocktail = mapmask[5];
++wire cocktail = mapmask[5] ^ osd_flip;
+ // MAME flips tilemaps around the visible-area centre.  Both extents are 256
+ // here (x=0..255 and y extent 8+247+1), so the flipped source origin is 255.
+ wire [9:0] visible_flip_x = 10'd255 - {1'b0, h};

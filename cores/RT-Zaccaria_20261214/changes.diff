@@ -1,0 +1,66 @@
+--- a/cores/mnymny/hdl/jtmnymny_game.v
++++ b/cores/mnymny/hdl/jtmnymny_game.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-14 for MiSTer-TATE (RT-Zaccaria_20261214): flip column fix: per-column scroll and colour read in reverse while the core's flip switch is on
+ /* SPDX-FileCopyrightText: 2026 Andrea Bogazzi
+  * SPDX-License-Identifier: GPL-3.0-or-later */
+ 
+@@ -225,6 +226,7 @@
+     .pxl2_cen   ( pxl2_cen      ),
+     .flip_x     ( flip_xe       ),
+     .flip_y     ( flip_ye       ),
++    .flip_col   ( dipsw[24]     ),
+     .vram_v_addr( vram_v_addr   ),
+     .vram_v_dout( vram_v_dout   ),
+     .attr_v_addr( attr_v_addr   ),
+--- a/cores/mnymny/hdl/jtmnymny_scroll.v
++++ b/cores/mnymny/hdl/jtmnymny_scroll.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-14 for MiSTer-TATE (RT-Zaccaria_20261214): flip column fix: per-column scroll and colour read in reverse while the core's flip switch is on
+ /* SPDX-FileCopyrightText: 2026 Andrea Bogazzi
+  * SPDX-License-Identifier: GPL-3.0-or-later */
+ 
+@@ -16,6 +17,7 @@
+     input               blankn,
+     input               flipx,
+     input               flipy,
++    input               flipcol,
+     // attribute RAM (col scroll + col colour)
+     output reg  [ 5:0]  attr_addr,
+     input       [ 7:0]  attr_data,
+@@ -62,10 +64,10 @@
+         end
+         3'd3: begin
+             vattr     <= vram_data;
+-            attr_addr <= { col, 1'b1 };       // column colour
++            attr_addr <= { col ^ {5{flipcol}}, 1'b1 };       // column colour
+         end
+         3'd4: colattr  <= attr_data;
+-        3'd5: attr_addr<= { col_nx, 1'b0 };   // next column scroll
++        3'd5: attr_addr<= { col_nx ^ {5{flipcol}}, 1'b0 };   // next column scroll
+         default:;
+     endcase
+ end
+--- a/cores/mnymny/hdl/jtmnymny_video.v
++++ b/cores/mnymny/hdl/jtmnymny_video.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-14 for MiSTer-TATE (RT-Zaccaria_20261214): flip column fix: per-column scroll and colour read in reverse while the core's flip switch is on
+ /* SPDX-FileCopyrightText: 2026 Andrea Bogazzi
+  * SPDX-License-Identifier: GPL-3.0-or-later */
+ 
+@@ -11,6 +12,7 @@
+     input               pxl2_cen,
+     input               flip_x,
+     input               flip_y,
++    input               flip_col,     // forced flip: the game does not mirror attr RAM
+     // tile RAM / attribute RAM / object RAM (video ports)
+     output      [10:0]  vram_v_addr,
+     input       [ 7:0]  vram_v_dout,
+@@ -103,6 +105,7 @@
+     .blankn    ( LVBL         ),
+     .flipx     ( flip_x       ),
+     .flipy     ( flip_y       ),
++    .flipcol   ( flip_col     ),
+     .attr_addr ( attr_v_addr  ),
+     .attr_data ( attr_v_dout  ),
+     .vram_addr ( vram_v_addr  ),

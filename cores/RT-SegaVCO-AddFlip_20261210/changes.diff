@@ -1,0 +1,183 @@
+--- a/src/Arcade-SegaVCO.sv
++++ b/src/Arcade-SegaVCO.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-SegaVCO-AddFlip_20261210): added flip: frame buffer, one frame late
+ //============================================================================
+ //
+ //  This program is free software; you can redistribute it and/or modify it
+@@ -68,6 +69,7 @@
+ //   [6]       Rotate HDMI (Turbo)
+ //   [7]       Gear Overlay (Turbo)
+ //   [10]      D-Pad Steering (Turbo)
++//   [11]      Flip 180 (added, Turbo; not on the original board)
+ //   [122:121] Aspect ratio
+ localparam CONF_STR = {
+ 	"SegaVCO;;",
+@@ -81,6 +83,8 @@
+ 	"H0O[6],Rotate HDMI (Turbo),Auto,Off;",
+ 	"H0O[7],Gear Overlay (Turbo),Off,On;",
+ 	"H0O[10],D-Pad Steering (Turbo),Velocity,Position;",
++	// Added feature (not on the original board): 180-degree flip, Turbo only.
++	"H0O[11],Flip 180 (added),Off,On;",
+ 	"-;",
+ 	// DIP switch values are not declared here: per MiSTer arcade convention
+ 	// they live in each game's MRA <switches>/<dip> elements and arrive over
+@@ -287,6 +291,7 @@
+ 	.reset(reset),
+ 
+ 	.mod_turbo(mod_turbo),
++	.flip180(status[11]),
+ 
+ 	.ioctl_download(ioctl_download),
+ 	.ioctl_wr(ioctl_wr),
+@@ -348,8 +353,12 @@
+ 	else if (HBlank && !gear_hb_d)   gy <= gy + 1'd1;
+ end
+ 
+-wire [9:0] gear_dx = gx - {1'b0, GEAR_X0};
+-wire [8:0] gear_dy = gy - {1'b0, GEAR_Y0};
++// Added (flip): with Flip 180 on, the overlay follows the flipped picture.
++wire       gear_flip = status[11] & mod_turbo;
++wire [9:0] gx_e = gear_flip ? (10'd511 - gx) : gx;
++wire [8:0] gy_e = gear_flip ? (9'd223 - gy) : gy;
++wire [9:0] gear_dx = gx_e - {1'b0, GEAR_X0};
++wire [8:0] gear_dy = gy_e - {1'b0, GEAR_Y0};
+ wire       gear_box = (gear_dx < 10'd8) && (gear_dy < 9'd8);
+ wire [2:0] gear_row = 3'd7 - gear_dx[2:0];
+ wire [2:0] gear_col = gear_dy[2:0];
+--- a/src/README.md
++++ b/src/README.md
+@@ -97,3 +97,9 @@
+ ## License
+ 
+ [GPL-3.0-or-later](LICENSE), matching the MiSTer framework this core builds on.
++
++## Flip 180 (added)
++
++Added feature: 180° screen flip for rotated cabinets. The original board has no screen flip.
++
++OSD option "Flip 180 (added)" (status bit 11, Turbo only, default Off). The final pen is flipped through a 512x224x8 frame buffer, adding one frame of display delay when On.
+--- a/src/rtl/segavco.v
++++ b/src/rtl/segavco.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-SegaVCO-AddFlip_20261210): added flip: frame buffer, one frame late
+ // System top: main CPU, sub CPU, memory decode and video/mixer pipeline for
+ // the Sega Buck Rogers / Turbo boards (one RBF, selected by mod_turbo).
+ //
+@@ -15,6 +16,9 @@
+ 	// Selects between the games' data in LUTs loaded by $readmemh (palette_rom
+ 	// here, xscale_lut in sprite_engine.v), the PROM layout and the CPU memory map.
+ 	input  wire         mod_turbo,
++
++	// Added (not on the original board): 180-degree screen flip, Turbo only.
++	input  wire         flip180,
+ 
+ 	input  wire         ioctl_download,
+ 	input  wire         ioctl_wr,
+@@ -1110,7 +1114,77 @@
+ 	assign dbg_coll_addr_nz_count    = dbg_coll_addr_nz_count_r;
+ 	assign dbg_coll_addr_max         = dbg_coll_addr_max_r;
+ 
+-	wire [9:0] palbits = mod_turbo ? {2'b00, turbo_pen} : palbits_buck;
++	// ------------------------------------------------------------------
++	// Added feature: 180-degree screen flip (Turbo only, OSD "Flip 180 (added)").
++	// The original board has no screen flip.
++	//
++	// A mirrored line order cannot be fed to the renderer: the sprite engine
++	// carries state from line to line (prepare_sprites accumulates each
++	// sprite's ROM offset per scanline and writes it back to the CPU-visible
++	// sprite RAM), and road_gen's ROAD latch (which gates sprite levels 3-7)
++	// is set left-to-right within a line. So the picture is rendered exactly
++	// as stock and the final 8-bit pen is flipped through a full-frame buffer
++	// (512x224x8). One buffer, no tearing: every output pixel reads the
++	// previous frame's mirrored pixel from an address and then writes the
++	// current pixel to that same address; the address order alternates
++	// between forward and reversed on each frame, so the buffer holds frame N
++	// reversed while frame N+1 is written forward (one frame of extra delay).
++	// CPU-visible timing (counters, VBLANK IRQ, collision) is untouched; only
++	// the output sync bundle is delayed by one more pixel (4 clk) for the
++	// buffer read. With the option Off (or Buck Rogers) the output path is the
++	// stock one.
++	// ------------------------------------------------------------------
++	wire flip_en = flip180 & mod_turbo;
++
++	// Stock Turbo output alignment: at a ce pulse of the stock-delayed bundle,
++	// the sampled pixel is palette[pen one clk earlier] (= fs_pen_d1).
++	wire fs_ce = ce_pix_pipe[11]; // VIDEO_PIPE_LATENCY_TURBO-1 (declared below)
++	wire fs_hb = hblank_pipe[11]; // VIDEO_PIPE_LATENCY_TURBO-1 (declared below)
++	wire fs_vb = vblank_pipe[11]; // VIDEO_PIPE_LATENCY_TURBO-1 (declared below)
++
++	reg  [7:0]  fs_pen_d1;
++	reg  [8:0]  fs_x;
++	reg  [7:0]  fs_y;
++	reg         fs_par, fs_hb_d, fs_vb_d;
++	reg  [16:0] fs_addr;
++	reg  [7:0]  fs_wdata, fs_rdata, fs_pen;
++	reg  [1:0]  fs_ph;
++	reg  [7:0]  fbuf [0:114687];   // {y[7:0], x[8:0]}, y < 224
++
++	always @(posedge clk) begin
++		fs_pen_d1 <= turbo_pen;
++		fs_ph     <= {fs_ph[0], 1'b0};
++		if (fs_ce) begin
++			fs_hb_d <= fs_hb;
++			fs_vb_d <= fs_vb;
++			if (fs_vb) begin
++				fs_x <= 9'd0;
++				fs_y <= 8'd0;
++				if (!fs_vb_d) fs_par <= ~fs_par;
++			end else if (fs_hb) begin
++				fs_x <= 9'd0;
++				if (!fs_hb_d) fs_y <= fs_y + 8'd1;
++			end else begin
++				fs_addr  <= fs_par ? {fs_y, fs_x} : {8'd223 - fs_y, ~fs_x};
++				fs_wdata <= fs_pen_d1;
++				fs_x     <= fs_x + 9'd1;
++				fs_ph[0] <= (fs_y < 8'd224);
++			end
++		end
++	end
++
++	// t = ce pulse; t+1: read issued (fs_addr stable); t+2: old data in
++	// fs_rdata -> fs_pen, new pixel written to the same address; t+3: palette
++	// address; t+4: rgb_reg valid at the next ce pulse, hence the +4 clk
++	// sync-bundle delay below.
++	always @(posedge clk) begin
++		fs_rdata <= fbuf[fs_addr];
++		if (fs_ph[1] && flip_en) fbuf[fs_addr] <= fs_wdata;
++		if (fs_ph[1]) fs_pen <= fs_rdata;
++	end
++
++	wire [9:0] palbits = flip_en ? {2'b00, fs_pen} :
++	                     mod_turbo ? {2'b00, turbo_pen} : palbits_buck;
+ 
+ 	// Combined palette: $readmemh cannot depend on mod_turbo, so both games' tables
+ 	// load into one 2048-entry BRAM indexed by mod_turbo as MSB: Buck at 0-1023
+@@ -1148,11 +1222,22 @@
+ 		vsync_pipe  <= {vsync_pipe [VIDEO_PIPE_LATENCY_MAX-2:0], vsync_raw};
+ 		ce_pix_pipe <= {ce_pix_pipe[VIDEO_PIPE_LATENCY_MAX-2:0], ce_pix_int};
+ 	end
+-	assign hblank = hblank_pipe[video_pipe_tap];
+-	assign vblank = vblank_pipe[video_pipe_tap];
+-	assign hsync  = hsync_pipe [video_pipe_tap];
+-	assign vsync  = vsync_pipe [video_pipe_tap];
+-	assign ce_pix = ce_pix_pipe[video_pipe_tap];
++	// Added (flip): 4 more clk of sync-bundle delay for the frame-buffer read
++	// (Turbo tap 11 -> raw + 16). Only selected when flip_en.
++	reg [3:0] hblank_fx, vblank_fx, hsync_fx, vsync_fx, ce_pix_fx;
++	always @(posedge clk) begin
++		hblank_fx <= {hblank_fx[2:0], hblank_pipe[VIDEO_PIPE_LATENCY_TURBO-1]};
++		vblank_fx <= {vblank_fx[2:0], vblank_pipe[VIDEO_PIPE_LATENCY_TURBO-1]};
++		hsync_fx  <= {hsync_fx [2:0], hsync_pipe [VIDEO_PIPE_LATENCY_TURBO-1]};
++		vsync_fx  <= {vsync_fx [2:0], vsync_pipe [VIDEO_PIPE_LATENCY_TURBO-1]};
++		ce_pix_fx <= {ce_pix_fx[2:0], ce_pix_pipe[VIDEO_PIPE_LATENCY_TURBO-1]};
++	end
++
++	assign hblank = flip_en ? hblank_fx[3] : hblank_pipe[video_pipe_tap];
++	assign vblank = flip_en ? vblank_fx[3] : vblank_pipe[video_pipe_tap];
++	assign hsync  = flip_en ? hsync_fx[3]  : hsync_pipe [video_pipe_tap];
++	assign vsync  = flip_en ? vsync_fx[3]  : vsync_pipe [video_pipe_tap];
++	assign ce_pix = flip_en ? ce_pix_fx[3] : ce_pix_pipe[video_pipe_tap];
+ 
+ 
+ endmodule

@@ -1,0 +1,187 @@
+--- a/ys16/cfg/macros.def
++++ b/ys16/cfg/macros.def
+@@ -8,6 +8,9 @@
+ JTFRAME_BUTTONS=3
+ JTFRAME_HEADER=4
+ JTFRAME_CREDITS
++# Added 180-degree flip (the board has none). Status bit 1 (O1), video page. Not JTFRAME_OSD_FLIP:
++# that one drives dip_flip = ~status[1], which also swaps the HDMI rotation direction when Off.
++CORE_OSD=P1O1,Flip 180 (added),Off,On;
+ 
+ # SDRAM layout (download offsets)
+ OKI_START=0x080000
+--- a/ys16/hdl/jtys16_game.v
++++ b/ys16/hdl/jtys16_game.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-TomSVRYs16-AddFlip_20261210): added flip: scroll layers and sprites read mirrored via line buffer, no frame buffer
+ /* SPDX-FileCopyrightText: 2026 Tom Sveen
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Yun Sung 16-bit (YS-0211: Paparazzi, Shocking, Bomb Kick) on JTFRAME (Jose Tejada, jotego). Personal build. */
+@@ -12,9 +13,14 @@
+ wire        snd_wr, vbl_irq;
+ reg         mb = 0;     // header byte 0 bit 0: Magic Bubble YS1302 board (Z80 sound, 320-pixel window)
+ 
++reg         flip = 0;   // added: OSD "Flip 180 (added)" (status bit 1); the original board has no flip
++
++// dip_flip stays 0: it only steers the MiSTer frame-buffer rotation (HDMI), which is kept as in the
++// stock core, so the added flip turns the picture on every output.
+ assign dip_flip   = 1'b0;
+ assign debug_view = prio[7:0];
+ always @(posedge clk) if( header && prog_we && prog_addr[1:0]==0 ) mb <= prog_data[0];
++always @(posedge clk) flip <= status[1];
+ 
+ `ifdef JTFRAME_IOCTL_RD
+ assign ioctl_din  = 8'd0;
+@@ -91,6 +97,7 @@
+     .pxl_cen            ( pxl_cen           ),
+     .gfx_en             ( gfx_en            ),
+     .mb                 ( mb                ),
++    .flip               ( flip              ),
+     .debug_bus          ( debug_bus         ),
+     .scr0x              ( scr0x             ),
+     .scr0y              ( scr0y             ),
+--- a/ys16/hdl/jtys16_obj.v
++++ b/ys16/hdl/jtys16_obj.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-TomSVRYs16-AddFlip_20261210): added flip: scroll layers and sprites read mirrored via line buffer, no frame buffer
+ /* SPDX-FileCopyrightText: 2026 Tom Sveen
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Yun Sung 16 sprites (MAME yunsun16.cpp): 512 entries of 4 words
+@@ -11,6 +12,8 @@
+     input              clk,
+     input              pxl_cen,
+     input              hs,
++    input              flip,        // added 180-degree flip
++    input              mb,
+     input       [ 8:0] hdump,
+     input       [ 8:0] vrender,
+     input       [ 3:0] hoffset,
+@@ -100,7 +103,7 @@
+             default: st <= IDLE;
+         endcase
+         if( hs && !hs_l ) begin
+-            line <= vrender + 9'd1;   // shown after the next buffer swap (HS)
++            line <= flip ? 9'd222 - vrender : vrender + 9'd1;   // shown after the next buffer swap (HS); flip: 223-(vrender+1)
+             aidx     <= 10'd0;
+             p1_v     <= 0;
+             p2_v     <= 0;
+@@ -109,18 +112,21 @@
+     end
+ end
+ 
+-jtframe_objdraw #(.AW(9),.CW(13),.PW(9),.LATCH(1),.KEEP_OLD(0),.ALPHA(15)) u_draw(
++// Added flip: jtframe_objdraw reads the line buffer at ~hdump+FLIP_OFFSET = 377-hdump, which puts a sprite
++// pixel meant for screen X at 379-X, like the mirrored scroll layers (sprites are written one pixel early,
++// see xpos). Magic Bubble mirrors its 32-351 window around 383, so its sprites move 4 more pixels.
++jtframe_objdraw #(.AW(9),.CW(13),.PW(9),.LATCH(1),.KEEP_OLD(0),.ALPHA(15),.FLIP_OFFSET(378)) u_draw(
+     .rst        ( rst           ),
+     .clk        ( clk           ),
+     .pxl_cen    ( pxl_cen       ),
+     .hs         ( hs            ),
+-    .flip       ( 1'b0          ),
++    .flip       ( flip          ),
+     .hdump      ( hdump         ),
+ 
+     .draw       ( draw          ),
+     .busy       ( busy          ),
+     .code       ( code          ),
+-    .xpos       ( xs[8:0]-9'd1  ),   // -1: measured against MAME
++    .xpos       ( xs[8:0]-((flip&mb) ? 9'd5 : 9'd1) ),   // -1: measured against MAME
+     .ysub       ( ydiff[3:0]    ),
+     .hzoom      ( 6'd0          ),
+     .hz_keep    ( 1'b0          ),
+--- a/ys16/hdl/jtys16_scr.v
++++ b/ys16/hdl/jtys16_scr.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-TomSVRYs16-AddFlip_20261210): added flip: scroll layers and sprites read mirrored via line buffer, no frame buffer
+ /* SPDX-FileCopyrightText: 2026 Tom Sveen
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Yun Sung 16 scroll layer (MAME yunsun16.cpp):
+@@ -11,7 +12,9 @@
+     input              clk,
+     input       [ 8:0] hdump,
+     input       [ 8:0] vrender,
++    input       [ 8:0] vline,       // tilemap line to render (vrender, or mirrored by the added flip)
+     input       [ 8:0] vdump,
++    input       [ 8:0] hread,       // line-buffer read position (hdump, or mirrored by the added flip)
+     input       [15:0] scrx,
+     input       [15:0] scry,
+ 
+@@ -67,7 +70,7 @@
+     end else begin
+         case( st )
+             IDLE: if( start ) begin
+-                tmy  <= vrender[7:0] + 10'h10 + scry[9:0];
++                tmy  <= vline[7:0] + 10'h10 + scry[9:0];
+                 xs   <= DX + scrx[9:0];
+                 lbuf <= vrender[0];
+                 t    <= 0;
+@@ -138,7 +141,7 @@
+     .q0     (           ),
+     .clk1   ( clk       ),
+     .data1  ( 12'd0     ),
+-    .addr1  ( { vdump[0], hdump } ),
++    .addr1  ( { vdump[0], hread } ),
+     .we1    ( 1'b0      ),
+     .q1     ( pxl       )
+ );
+--- a/ys16/hdl/jtys16_video.v
++++ b/ys16/hdl/jtys16_video.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-TomSVRYs16-AddFlip_20261210): added flip: scroll layers and sprites read mirrored via line buffer, no frame buffer
+ /* SPDX-FileCopyrightText: 2026 Tom Sveen
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Yun Sung 16 video: 8 MHz pixel clock, 512x260 total, 380x224 visible (MAME) */
+@@ -8,6 +9,7 @@
+     input              pxl_cen,
+     input       [ 3:0] gfx_en,
+     input              mb,          // Magic Bubble YS1302: visible X 32-351 (MAME)
++    input              flip,        // added 180-degree flip (not on the original board)
+     input       [ 7:0] debug_bus,
+ 
+     input       [15:0] scr0x, scr0y, scr1x, scr1y, prio,
+@@ -54,6 +56,15 @@
+ wire [11:0] scr0_pxl, scr1_pxl;
+ wire [ 8:0] obj_pxl;
+ 
++// Added 180-degree flip. The layers are still rendered in the original screen coordinates
++// (scroll DX offsets, sprite X/Y offsets unchanged); only the screen line that is looked up and
++// the line-buffer read position are mirrored, so all layers stay aligned:
++//   line y shows scene line 223-y, pixel x shows scene pixel 379-x (Magic Bubble window 32-351: 383-x).
++// The counters, blanking, syncs and the CPU interrupt are not touched. With flip=0 both muxes
++// pass the original values.
++wire [8:0] vline  = flip ? (VB_START-9'd1) - vrender : vrender;
++wire [8:0] hread  = flip ? (mb ? 9'd383 : 9'd379) - hdump : hdump;
++
+ assign LHBL    = hbl_sh[1];
+ assign LVBL    = vbl_sh[1];
+ assign vbl_irq = lvbl;
+@@ -82,7 +93,9 @@
+     .clk        ( clk              ),
+     .hdump      ( hdump            ),
+     .vrender    ( vrender          ),
++    .vline      ( vline            ),
+     .vdump      ( vdump            ),
++    .hread      ( hread            ),
+     .scrx       ( scr0x            ),
+     .scry       ( scr0y            ),
+     .vram_addr  ( vram0_video_addr ),
+@@ -99,7 +112,9 @@
+     .clk        ( clk              ),
+     .hdump      ( hdump            ),
+     .vrender    ( vrender          ),
++    .vline      ( vline            ),
+     .vdump      ( vdump            ),
++    .hread      ( hread            ),
+     .scrx       ( scr1x            ),
+     .scry       ( scr1y            ),
+     .vram_addr  ( vram1_video_addr ),
+@@ -116,6 +131,8 @@
+     .clk        ( clk               ),
+     .pxl_cen    ( pxl_cen           ),
+     .hs         ( HS                ),
++    .flip       ( flip              ),
++    .mb         ( mb                ),
+     .hdump      ( hdump             ),
+     .vrender    ( vrender           ),
+     .hoffset    ( OBJ_HOFFSET ^ debug_bus[3:0] ),

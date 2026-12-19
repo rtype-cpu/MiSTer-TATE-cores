@@ -1,0 +1,126 @@
+--- a/rtl/PSH2/PS6406B.sv
++++ b/rtl/PSH2/PS6406B.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-PsikyoSH2_20261210): game's test-menu Screen = Reverse honoured
+ // synopsys translate_off
+ `define SIM
+ // synopsys translate_on
+@@ -302,11 +303,20 @@
+ 		end
+ 	end
+ 	assign DCLK = DOTCLK_DIV[1];
+-	assign HS_N = ~HSYNC;
+-	assign VS_N = ~VSYNC;
+-	assign HBL_N = ~HBLK;
+-	assign VBL_N = ~VBLK;
+ 	assign V240 = (REGS[3][7] == 1'b1);
++	
++	//Screen flip: register 0x0C bits 14 (X) and 15 (Y), latched at the start of vblank
++	wire [ 7: 0] LAST_LINE = REGS[3][7] == 1'b1 ? 8'd239 : 8'd223;
++	bit          FLIPX,FLIPY;
++	always @(posedge CLK or negedge RST_N) begin
++		if (!RST_N) begin
++			{FLIPX,FLIPY} <= '0;
++		end else if (EN) begin
++			if (DOT_CE_R && HCNT == 9'h1FF && VCNT == VBLK_START - 9'd1) begin
++				{FLIPY,FLIPX} <= REGS[3][15:14];
++			end
++		end
++	end
+ 	
+ 	/***************Sprites***************/
+ 	bit  [ 3: 0] SPR_PRIO[4];
+@@ -379,7 +389,10 @@
+ 						SPR_ZOOMY_VAL <= ZOOM_RAM_Y_Q;
+ 					end
+ 					if (SPR_LOAD_STATE == 3'h4+1) begin
++						if (!FLIPY)
+ 						SPR_LOAD_OFFSY <= (10'h000 - $signed(SPR_Y)) * $unsigned(SPR_ZOOMY_VAL);
++					else
++						SPR_LOAD_OFFSY <= ({2'b00,LAST_LINE} - $signed(SPR_Y)) * $unsigned(SPR_ZOOMY_VAL);
+ 					end
+ 				end
+ 			end
+@@ -436,14 +449,18 @@
+ 	end
+ 	
+ 	wire [15: 0] SPR_NEW_Y_DATA = {4'h0,SPR_EVAL_PHASE_Y_Q} + ZOOM_RAM_Y_Q;
++	//Y flip: lines are rendered bottom-up, so step back by one line per line
++	wire [16: 0] SPR_NEW_Y_DATA_F = {7'h00,SPR_EVAL_PHASE_Y_Q} - {1'b0,ZOOM_RAM_Y_Q};
+ 	
+ 	wire [ 9: 0] SPR_LIST_Y_WA = SPR_LOAD_RUN ? SPR_LIST_NUM : SPR_EVAL_SPRNUM;
+ 	wire         SPR_LIST_Y_WE = (SPR_LOAD_RUN && SPR_LOAD_STATE == 3'h5+1) || SPR_EVAL_RUN;
+-	wire [ 9: 0] SPR_PHASE_Y_DATA = SPR_LOAD_RUN ? SPR_LOAD_OFFSY[9:0] : SPR_NEW_Y_DATA[9:0];
++	wire [ 9: 0] SPR_PHASE_Y_DATA = SPR_LOAD_RUN ? SPR_LOAD_OFFSY[9:0] : !FLIPY ? SPR_NEW_Y_DATA[9:0] : SPR_NEW_Y_DATA_F[9:0];
+ 	bit  [ 9: 0] SPR_EVAL_PHASE_Y_Q;
+ 	PSH2_SPRITE_PHASE_Y SPR_EVAL_PHASE_Y (CLK, SPR_LIST_Y_WA, SPR_PHASE_Y_DATA, SPR_LIST_Y_WE & CE, SPR_EVAL_SPRNUM, SPR_EVAL_PHASE_Y_Q);
+ 	
+-	wire [13: 0] SPR_LIST_Y_DATA = SPR_LOAD_RUN ? SPR_LOAD_OFFSY[23:10] : SPR_EVAL_LIST_Y_Q + {8'h00,SPR_NEW_Y_DATA[15:10]};
++	wire [13: 0] SPR_LIST_Y_DATA = SPR_LOAD_RUN ? SPR_LOAD_OFFSY[23:10] : 
++	                               !FLIPY ? SPR_EVAL_LIST_Y_Q + {8'h00,SPR_NEW_Y_DATA[15:10]} : 
++	                                        SPR_EVAL_LIST_Y_Q + {{7{SPR_NEW_Y_DATA_F[16]}},SPR_NEW_Y_DATA_F[16:10]};
+ 	bit  [13: 0] SPR_EVAL_LIST_Y_Q;
+ 	PSH2_SPRITE_LIST_Y SPR_EVAL_LIST_Y (CLK, SPR_LIST_Y_WA, SPR_LIST_Y_DATA, SPR_LIST_Y_WE & CE, SPR_EVAL_SPRNUM, SPR_EVAL_LIST_Y_Q);
+ 	
+@@ -718,7 +735,7 @@
+ 		end else if (EN) begin
+ 			if (DOT_CE_R) begin
+ 				if (HCNT == 9'h162) begin
+-					BG_RENDER_LINE = VCNT[7:0] + 8'd1;
++					BG_RENDER_LINE = !FLIPY ? VCNT[7:0] + 8'd1 : LAST_LINE - (VCNT[7:0] + 8'd1);
+ 					if (VCNT == 9'h1FF) begin
+ 						 BG_RENDER_ACTIVE <= 1;
+ 					end
+@@ -1241,7 +1258,51 @@
+ 			end
+ 		end
+ 	end
+-	assign {R,G,B} = OUT_RGB;
++	
++	//Screen flip output: each line goes through a line buffer and comes out one line later,
++	//mirrored when FLIPX. Blanking and syncs are delayed to match (1 line + 1 dot).
++	bit  [23: 0] FL_BUF[1024];
++	bit          FL_SEL;
++	bit  [ 8: 0] FL_X;
++	bit  [23: 0] FL_Q,FL_RGB;
++	bit          FL_HBLK,FL_HSYNC,FL_VBLK,FL_VSYNC;
++	always @(posedge CLK) begin
++		FL_Q <= FL_BUF[{~FL_SEL,(FLIPX ? 9'd319 - FL_X : FL_X)}];
++		if (EN && DOT_CE_R && !HBLK) begin
++			FL_BUF[{FL_SEL,FL_X}] <= OUT_RGB;
++		end
++	end
++	always @(posedge CLK or negedge RST_N) begin
++		if (!RST_N) begin
++			FL_SEL <= 0;
++			FL_X <= '0;
++			FL_RGB <= '0;
++			{FL_HBLK,FL_HSYNC,FL_VBLK,FL_VSYNC} <= '0;
++		end else if (EN) begin
++			if (DOT_CE_R) begin
++				if (!HBLK) begin
++					FL_X <= FL_X + 9'd1;
++				end else begin
++					FL_X <= '0;
++					if (!FL_HBLK) FL_SEL <= ~FL_SEL;
++				end
++				FL_RGB <= HBLK ? 24'h000000 : FL_Q;
++				FL_HBLK <= HBLK;
++				FL_HSYNC <= HSYNC;
++				if (HCNT == 9'h1FF) begin
++					FL_VBLK <= VBLK;
++					FL_VSYNC <= VSYNC;
++				end
++			end
++		end
++	end
++	
++	wire         FLIP_EN = FLIPX | FLIPY;
++	assign {R,G,B} = FLIP_EN ? FL_RGB : OUT_RGB;
++	assign HS_N  = ~(FLIP_EN ? FL_HSYNC : HSYNC);
++	assign VS_N  = ~(FLIP_EN ? FL_VSYNC : VSYNC);
++	assign HBL_N = ~(FLIP_EN ? FL_HBLK  : HBLK);
++	assign VBL_N = ~(FLIP_EN ? FL_VBLK  : VBLK);
+ 	
+ `ifdef DEBUG
+ 	assign DBG_REGS = REGS[0]^REGS[1]^REGS[2]^REGS[3]^REGS[4]^REGS[5]^REGS[6]^REGS[7];

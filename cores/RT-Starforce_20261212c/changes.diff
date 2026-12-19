@@ -1,0 +1,170 @@
+--- a/Arcade-Starforce.sv
++++ b/Arcade-Starforce.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-Starforce_20261212c): stock OSD Flip Screen wired to the board flip line, scroll and sprite offsets adjusted
+ //============================================================================
+ //
+ //  This program is free software; you can redistribute it and/or modify it
+@@ -462,6 +463,7 @@
+       .UDLRTSC ( UDLRTSC ),
+       .dipsw ( { sw[0],sw[1]} ),
+       .muteki ( status[6] ),
++      .flip_osd ( status[7] ),
+       
+       );
+    
+--- a/rtl/NANO_STARFORC.v
++++ b/rtl/NANO_STARFORC.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-Starforce_20261212c): stock OSD Flip Screen wired to the board flip line, scroll and sprite offsets adjusted
+ //=======================================================
+ /* FPGA STARFORCE top level module
+    Copyright 2025, madov
+@@ -57,7 +58,8 @@
+   
+    input wire [6:0]   UDLRTSC,
+    input wire [15:0]  dipsw,
+-	input wire muteki
++	input wire muteki,
++	input wire flip_osd
+  
+    );
+ 
+@@ -150,6 +152,9 @@
+    wire       CLK6M_a;
+    wire       nCMPBLKs2;
+    wire       FLIP;
++   wire       FLIP_game;
++   // OSD Flip Screen inverts the board's flip line (latch at d000 bit 0)
++   assign FLIP = FLIP_game ^ flip_osd;
+    wire       nMEWR;
+    wire [8:0] SCRL;
+    wire [7:0] BGPOS;
+@@ -216,7 +221,7 @@
+       .BGV3_CNDX ( BGV3_CNDX ),
+       .CLK6M_a ( CLK6M_a ),
+       .nCMPBLKs2 ( nCMPBLKs2 ),
+-      .FLIP ( FLIP ),
++      .FLIP ( FLIP_game ),
+       .nMEWR ( nMEWR ),
+       .SCRL ( SCRL ),
+       .BGPOS ( BGPOS ),
+@@ -279,6 +284,7 @@
+       .BMP1_Ser ( BMP1_Ser ),
+       .BMP2_Ser ( BMP2_Ser ),
+       .FLIP ( FLIP ),
++      .flip_osd ( flip_osd ),
+       .nMEWR ( nMEWR ),
+       .nSW ( nSW ),
+ 
+@@ -341,6 +347,7 @@
+ 
+       .bA ( CPU_A[9:0] ),
+       .FLIP ( FLIP ),
++      .flip_osd ( flip_osd ),
+       .dcon_in ( DCON_out_board1),
+       .dcon_out ( DCON_out_board3 ),
+ 
+--- a/rtl/STARFORC_board2.v
++++ b/rtl/STARFORC_board2.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-Starforce_20261212c): stock OSD Flip Screen wired to the board flip line, scroll and sprite offsets adjusted
+ //=======================================================
+ /* FPGA STARFORCE PCB board2 module
+    Copyright 2025, madov
+@@ -41,6 +42,7 @@
+    input wire	      BMP1_Ser,
+    input wire	      BMP2_Ser,
+    input wire	      FLIP,
++   input wire	      flip_osd,
+    input wire	      nMEWR,
+    output wire	      nSW,
+ 
+@@ -81,10 +83,13 @@
+ );
+ 
+    wire [7:0] spr_h_deviation;
+-   assign spr_h_deviation = 8'hff;
++   // These two offsets make up for the sprite line buffer delays. With the
++   // picture turned by the OSD flip the delays act the other way round.
++   wire	      osd_flipped = FLIP & flip_osd;
++   assign spr_h_deviation = osd_flipped ? 8'h01 : 8'hff;
+ 
+    wire [7:0] spr_v_deviation;
+-   assign spr_v_deviation = 8'h01;
++   assign spr_v_deviation = osd_flipped ? 8'hff : 8'h01;
+ 
+    
+    reg [8:0]  xH;
+--- a/rtl/STARFORC_board3.v
++++ b/rtl/STARFORC_board3.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-Starforce_20261212c): stock OSD Flip Screen wired to the board flip line, scroll and sprite offsets adjusted
+ //=======================================================
+ /* FPGA STARFORCE PCB board3 module
+    Copyright 2025, madov
+@@ -35,6 +36,7 @@
+    input wire         nCS_BGV1,nCS_BGV2,nCS_BGV3,
+    input wire [9:0]   bA,
+    input wire         FLIP,
++   input wire         flip_osd,
+    input wire [7:0]   dcon_in,
+    output wire [7:0]  dcon_out,
+    output wire [7:0]  rgb_out,
+@@ -312,6 +314,7 @@
+       .SCRL ( SCRL ),
+       .bA ( bA ),
+       .FLIP ( FLIP ),
++      .flip_osd ( flip_osd ),
+       .BGV_CNDx ( BGV3_CNDX ),
+       .BGV2_CNDx ( ),
+       .DCON_out ( sw12_dout ),
+@@ -321,7 +324,10 @@
+       .SWxs ( sw12s_a ),
+       .SWx ( sw12_a ),
+       .SW12_a12 ( sw12_a12 ),
+-      .l8_cn011_next_cp (l8cp)
++      .l8_cn011_next_cp (l8cp),
++      // this layer's colour latch runs one pixel late; keep it on the same
++      // tile column when the picture is turned by the OSD flip
++      .pal_deviation ( (FLIP & flip_osd) ? 4'he : 4'h0 )
+       
+       );
+ 
+@@ -417,6 +423,7 @@
+       .SCRL ( SCRL ),
+       .bA ( bA ),
+       .FLIP ( FLIP ),
++      .flip_osd ( flip_osd ),
+       .BGV_CNDx ( ),
+       .BGV2_CNDx ( BGV2_CNDx ),
+       .DCON_out ( bg1820_dout ),
+@@ -511,6 +518,7 @@
+       .SCRL ( SCRL ),
+       .bA ( bA ),
+       .FLIP ( FLIP ),
++      .flip_osd ( flip_osd ),
+       .BGV_CNDx ( BGV1_CNCD ),
+       .BGV2_CNDx ( ),
+       .DCON_out ( bg1517_dout ),
+@@ -830,6 +838,7 @@
+    input wire [8:0]  SCRL,
+    input wire [9:0]  bA,
+    input wire        FLIP,
++   input wire        flip_osd,
+    output wire       BGV_CNDx,
+    output wire       BGV2_CNDx,
+    output wire [7:0] DCON_out,
+@@ -852,7 +861,11 @@
+    
+    always @(posedge grpclk1 )
+      if ( grpclk2 ) begin
+-        if (bc468pe == 0) bc468c <= BGPOS_D + deviation;
++        // The flip line inverts this counter after the scroll value is loaded,
++        // so with the flip line set the board needs the scroll value negated
++        // (the game does this itself on cocktail player 2 turns). The OSD flip
++        // is not known to the game, so negate its value here.
++        if (bc468pe == 0) bc468c <= (flip_osd ? -BGPOS_D : BGPOS_D) + deviation;
+         else
+           if ( nCMPBLKs2 ) // cep,cet
+             begin

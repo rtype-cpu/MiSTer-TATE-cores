@@ -1,0 +1,26 @@
+--- a/rtl/dangar/dangar_video.sv
++++ b/rtl/dangar/dangar_video.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-rmGalivan_20261213): flipped sprites no longer turned twice
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ /*  This file is part of rmGalivan_MiSTer.
+     Author: Umberto Parisi (rmonic79)
+@@ -300,14 +301,14 @@
+ assign spr_addr = s_spra;
+ 
+ wire [8:0] sy_raw  = 9'd240 - {1'b0, s_y};
+-wire [8:0] sy_eff  = flip_q ? (9'd240 - sy_raw) : sy_raw;
++wire [8:0] sy_eff  = sy_raw;
+ wire [8:0] dy      = ly_next - sy_eff;
+ wire       on_line = (dy < 9'd16);
+-wire       fy      = s_attr[7] ^ flip_q;
+-wire       fx      = s_attr[6] ^ flip_q;
++wire       fy      = s_attr[7];
++wire       fx      = s_attr[6];
+ wire [3:0] srow    = dy[3:0] ^ {4{fy}};
+ wire [8:0] sx_raw  = ({1'b0, s_x} - 9'd128) + {s_attr[0], 8'd0};
+-wire [8:0] sx_eff  = flip_q ? (9'd240 - sx_raw) : sx_raw;
++wire [8:0] sx_eff  = sx_raw;
+ wire [9:0] scode   = nj_video ? {s_attr[2], s_attr[1], s_code_lo}
+                               : {1'b0, s_attr[1], s_code_lo};
+ wire [3:0] scol    = s_attr[5:2];                   // (attr & 0x3c) >> 2

@@ -1,0 +1,74 @@
+--- a/cores/mrdo/Universal_DoCastle.sv
++++ b/cores/mrdo/Universal_DoCastle.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-14 for MiSTer-TATE (RT-DoCastle_20261214): OSD Flip Screen
+ //============================================================================
+ // Universal Do! Castle hardware family — MiSTer wrapper
+ //============================================================================
+@@ -100,6 +101,7 @@
+ 	"A.UNIVERSAL_DOCASTLE;;",
+ 	"H0O2,Orientation,Vert,Horz;",
+ 	"O1,Rotate,CCW,CW;",
++	"O[41],Flip Screen (board),Off,On;",
+ 	"-;",
+ 	"P3,Video;",
+ 	"P3O[57:54],CRT H offset,0,+1,+2,+3,+4,+5,+6,+7,-8,-7,-6,-5,-4,-3,-2,-1;",
+@@ -274,6 +276,7 @@
+ 	.pcb_framebuffer(1'b0), .pcb_cursor_irq(1'b0), .exact_pixel_clock(exact_pixel_clock),
+ 	.ioctl_download(ioctl_download), .ioctl_wr(ioctl_wr), .ioctl_index(ioctl_index[7:0]),
+ 	.ioctl_addr(ioctl_addr[24:0]), .ioctl_dout(ioctl_dout),
++	.osd_flip(status[41]),
+ 	.dsw1(sw[0]), .dsw2(sw[1]), .joys(joys_to_core), .joys2(joys2_to_core),
+ 	.buttons(game_buttons), .system(game_system),
+ 	.ce_pix(ce_pix), .r(r), .g(g), .b(b), .hs(hs), .vs(vs),
+--- a/cores/mrdo/rtl/docastle_core.sv
++++ b/cores/mrdo/rtl/docastle_core.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-14 for MiSTer-TATE (RT-DoCastle_20261214): OSD Flip Screen
+ //============================================================================
+ // Mr. Do's Castle complete board-level core.
+ //============================================================================
+@@ -26,6 +27,7 @@
+ 	input   [7:0] joys2,
+ 	input   [7:0] buttons,
+ 	input   [7:0] system,
++	input         osd_flip,
+ 
+ 	output        ce_pix,
+ 	output  [7:0] r,
+@@ -346,7 +348,7 @@
+ docastle_video video
+ (
+ 	.clk(clk), .reset(machine_reset), .ce_pix(ce_pix_r),
+-	.cursor_irq_mode(pcb_cursor_irq), .pcb_framebuffer(pcb_framebuffer), .flipscreen(flipscreen),
++	.cursor_irq_mode(pcb_cursor_irq), .pcb_framebuffer(pcb_framebuffer), .flipscreen(flipscreen ^ osd_flip), // OSD Flip toggles the board LS273 flip latch
+ 	.low_pen_priority(low_pen_priority), .soccer_sprites(soccer_sprites),
+ 	.video_cpu_addr(video_addr), .video_cpu_din(video_din), .video_cpu_we(video_we), .video_cpu_q(video_q),
+ 	.color_cpu_addr(color_addr), .color_cpu_din(color_din), .color_cpu_we(color_we), .color_cpu_q(color_q),
+--- a/cores/mrdo/rtl/docastle_video.sv
++++ b/cores/mrdo/rtl/docastle_video.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-14 for MiSTer-TATE (RT-DoCastle_20261214): OSD Flip Screen
+ //============================================================================
+ // Mr. Do's Castle video pipeline.
+ //
+@@ -210,7 +211,7 @@
+ 
+ // A bank is either displayed or prepared, never both.  Muxing the address
+ // before each array gives Quartus one asynchronous read and one write port.
+-wire [6:0] display_addr = bitmap_x[7:1];
++wire [6:0] display_addr = h_count[7:1]; // sprites are written at flipped screen positions
+ wire [6:0] line0_even_addr = prep_bank ? display_addr : even_wr_addr;
+ wire [6:0] line0_odd_addr  = prep_bank ? display_addr : odd_wr_addr;
+ wire [6:0] line1_even_addr = prep_bank ? even_wr_addr : display_addr;
+@@ -220,8 +221,8 @@
+ wire [9:0] line1_even_q = line1_even[line1_even_addr];
+ wire [9:0] line1_odd_q  = line1_odd[line1_odd_addr];
+ wire [9:0] line_sprite_pixel = v_count[0]
+-	? (bitmap_x[0] ? line1_odd_q : line1_even_q)
+-	: (bitmap_x[0] ? line0_odd_q : line0_even_q);
++	? (h_count[0] ? line1_odd_q : line1_even_q)
++	: (h_count[0] ? line0_odd_q : line0_even_q);
+ 
+ wire [16:0] pcb_gfx_addr;
+ wire [9:0] pcb_sprite_pixel;

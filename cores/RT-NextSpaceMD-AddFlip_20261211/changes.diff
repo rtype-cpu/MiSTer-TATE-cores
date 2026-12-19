@@ -1,0 +1,45 @@
+--- a/Arcade-NextSpaceMD.sv
++++ b/Arcade-NextSpaceMD.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-NextSpaceMD-AddFlip_20261211): added flip
+ //============================================================================
+ //
+ //  This program is free software; you can redistribute it and/or modify it
+@@ -78,6 +79,7 @@
+     "P1-;",
+     "P1O89,Aspect Ratio,Original,Full Screen,[ARC1],[ARC2];",
+     "P1O3,Orientation,Vert,Horz;",
++    "P1O7,Flip 180 (added),Off,On;",
+     "P1-;",
+     "P1O46,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+     "P1OA,Force Scandoubler,Off,On;",
+@@ -826,9 +828,10 @@
+ reg   [8:0] x;
+ 
+ reg         flip_dip;
++wire        flip_r = flip_dip ^ status[7];   // added: OSD Flip 180 XORs the game's flip register (Paddle Mania never sets it)
+ 
+ wire  [8:0] sp_x    = x ;
+-wire  [8:0] sp_y    = vc ^ { 8 { flip_dip } };
++wire  [8:0] sp_y    = vc ^ { 8 { flip_r } };
+ 
+ reg   [7:0] sprite_colour;
+ reg  [13:0] sprite_tile_num;
+@@ -903,7 +906,7 @@
+             
+             sprite_col_x <= sprite_ram_dout[7:0] ;
+             // sprite_col_y <= 8'h01 - sprite_ram_dout[15:8] ; 
+-            sprite_col_y <= ( flip_dip ? 8'hff : 8'h01 ) - sprite_ram_dout[15:8] ;
++            sprite_col_y <= ( flip_r ? 8'hff : 8'h01 ) - sprite_ram_dout[15:8] ;
+             
+             sprite_state <= 4;
+         end else if ( sprite_state == 4 )  begin   
+@@ -1017,7 +1020,7 @@
+ 
+     if ( hc < 257 ) begin
+         if ( clk6_count == 2 ) begin
+-            line_buf_addr_r <= { ~vc[0], 1'b0, hc[7:0] ^ { 8 { flip_dip } } } ; 
++            line_buf_addr_r <= { ~vc[0], 1'b0, hc[7:0] ^ { 8 { flip_r } } } ; 
+             //line_buf_addr_r <= { ~vc[0], 1'b0, hc[7:0] } ; 
+         end else if ( clk6_count == 3 ) begin
+             // line_buf_addr_r valid

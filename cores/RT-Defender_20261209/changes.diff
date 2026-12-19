@@ -1,0 +1,25 @@
+--- a/Arcade-Defender.sv
++++ b/Arcade-Defender.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-09 for MiSTer-TATE (RT-Defender_20261209): Colony 7 gets the board flip
+ //============================================================================
+ //  Arcade: Defender
+ //
+@@ -115,7 +116,7 @@
+ 
+ 	.buttons(buttons),
+  	.status(status),
+-	.status_menumask({(mod != mod_jin),(mod == mod_defender),landscape,direct_video}),
++	.status_menumask({((mod != mod_jin) && (mod != mod_mayday) && (mod != mod_colony7)),(mod == mod_defender),landscape,direct_video}),
+  	.forced_scandoubler(forced_scandoubler),
+  	.gamma_bus(gamma_bus),
+  	.direct_video(direct_video),
+@@ -325,7 +326,7 @@
+ end
+ 
+ wire flip = 1'b0;
+-wire is_vertical_game = (mod == mod_jin) || (mod == mod_mayday);
++wire is_vertical_game = (mod == mod_jin) || (mod == mod_mayday) || (mod == mod_colony7);
+ wire core_flip = is_vertical_game & status[18];
+ wire video_rotated;
+ 

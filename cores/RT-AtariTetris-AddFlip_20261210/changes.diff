@@ -1,0 +1,71 @@
+--- a/atetris/Arcade-AtariTetris.sv
++++ b/atetris/Arcade-AtariTetris.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-AtariTetris-AddFlip_20261210): added flip
+ //============================================================================
+ //  Arcade: Atari-Tetris for MiSTer
+ //
+@@ -190,6 +191,7 @@
+ 	"H0OJK,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+ 	"H0O2,Orientation,Horz,Vert;",
+ 	"O7,Flip Screen,Off,On;",
++	"OL,Flip 180 (added),Off,On;",
+ 	"O35,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+ 	"-;",
+ 	"ODG,Diagonal,Default,Change Direction,Keep Direction,Vertical,Horizontal,Stop;",
+@@ -445,6 +447,7 @@
+ 	.ROMEN(ioctl_wr & rom_download),
+ 
+ 	.pause(pause),
++	.FLIP(status[21]),
+ 
+ 	.hs_address(ioctl_addr),
+ 	.hs_data_in(ioctl_dout),
+--- a/atetris/rtl/FPGA_ATetris.v
++++ b/atetris/rtl/FPGA_ATetris.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-AtariTetris-AddFlip_20261210): added flip
+ /********************************************
+ 	FPGA Atari-Tetris
+ 
+@@ -23,6 +24,7 @@
+ 	input				ROMEN,
+ 
+ 	input				pause,
++	input				FLIP,		// Flip 180 (added): mirrors the playfield fetch, CRT-native
+ 
+ 	input	 [11:0]	hs_address,
+ 	input	 [7:0]	hs_data_in,
+@@ -77,7 +79,7 @@
+ wire			VDDV;
+ wire			VBLK;
+ ATETRIS_VIDEO video(
+-	PCLKx2,PCLK,HPOS,VPOS,
++	PCLKx2,PCLK,HPOS,VPOS,FLIP,
+ 	POUT,VBLK,
+ 	CRCL,CRAD,CRDT,
+ 	DEVCL,CPUAD,CPUDO,CPUWR,VDDT,VDDV
+@@ -257,6 +259,7 @@
+ 	input				PCLK,
+ 	input	  [8:0]	HPOS,
+ 	input	  [8:0]	VPOS,
++	input				FLIP,
+ 
+ 	output  [7:0]	POUT,
+ 	output			VBLK,
+@@ -273,8 +276,13 @@
+ 	output			VDDV
+ );
+ 
+-wire [8:0] HP = HPOS+1;
+-wire [8:0] VP = VPOS;
++wire [8:0] HN = HPOS+1;
++// Flip 180 (added, not on the original board): the board has no flip, so the
++// playfield fetch counters are mirrored instead. Visible fetch columns are
++// 511 and 0..335 (336 game pixels + one wrap column), visible lines 0..239.
++// Sync timing and the CPU's VPOS (IRQ / VBLANK) are untouched.
++wire [8:0] HP = FLIP ? (9'd335 - HN) : HN;
++wire [8:0] VP = FLIP ? (9'd239 - VPOS) : VPOS;
+ 
+ // PlayField scanline generator
+ wire [10:0] VRAD = {VP[7:3],HP[8:3]};

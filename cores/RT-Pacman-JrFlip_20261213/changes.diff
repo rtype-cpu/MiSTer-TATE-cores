@@ -1,0 +1,54 @@
+--- a/rtl/pacman.vhd
++++ b/rtl/pacman.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-13 for MiSTer-TATE (RT-Pacman-JrFlip_20261213): Flip Screen turns the Jr. Pac-Man background layout and scroll too
+ --
+ -- A simulation model of Pacman hardware
+ -- Copyright (c) MikeJ - January 2006
+@@ -222,6 +223,7 @@
+ 	signal jr_mc            : std_logic_vector(5 downto 0);
+ 	signal jr_mr            : std_logic_vector(5 downto 0);
+ 	signal jr_vy            : std_logic_vector(8 downto 0);
++	signal jr_v             : std_logic_vector(8 downto 0);
+ 	signal jr_hud           : std_logic;
+ 	signal jr_pf_scan       : std_logic_vector(11 downto 0);
+ 	signal jr_hud_scan      : std_logic_vector(11 downto 0);
+@@ -508,13 +510,14 @@
+ --   mr = map row = ((vcnt[+scroll]) 8:3) - 0x20  (== MAME row+2; scroll applied to PLAYFIELD only).
+ --   code: playfield -> mc + mr*32 ; HUD -> mr + (((mc&3)|0x38)<<5) ; off-screen (HUD & mr&0x20) -> 0x77F.
+ --   colour: playfield -> videoram[mc & 0x1f] ; HUD -> code_addr + 0x80.   phase: hcnt(2)=0 code, =1 colour.
+---   STILL TODO (separate from this fix): c_flip not applied to mc/mr (cf. hp/vp line 482-483); far-scroll mr
++--   STILL TODO (separate from this fix): far-scroll mr
+ --   has no mod-54 wrap. Neither affects the un-flipped, near-zero-scroll boot/attract screen.
+-jr_mc <= hcnt(8 downto 3) - "100000";                                       -- was -"000010" (0x02); 0x20 = 256H origin
++jr_mc <= (hcnt(8 downto 3) - "100000") xor ('0' & (4 downto 0 => c_flip));                                       -- was -"000010" (0x02); 0x20 = 256H origin
+ jr_hud <= jr_mc(5);
+-jr_vy <= vcnt + ('0' & jr_scroll);                                          -- scrolled pixel-Y (scroll is in PIXELS)
++jr_v  <= vcnt xor ('0' & (7 downto 0 => c_flip));                           -- flip reverses the line counter before the scroll is added
++jr_vy <= jr_v + ('0' & jr_scroll);                                          -- scrolled pixel-Y (scroll is in PIXELS)
+ jr_mr <= (jr_vy(8 downto 3) - "100000") when jr_hud = '0'                    -- was jr_vy(8:3) / vcnt(8:3) (no -0x20)
+-    else (vcnt(8 downto 3)  - "100000");                                    -- tile row - 0x20 (256V origin); playfield scrolled
++    else (jr_v(8 downto 3)  - "100000");                                    -- tile row - 0x20 (256V origin); playfield scrolled
+ jr_pf_scan  <= ("000000" & jr_mc) + ('0' & jr_mr & "00000");
+ jr_hud_scan <= ("000000" & jr_mr) + ('0' & "1110" & jr_mc(1 downto 0) & "00000");
+ jr_code_addr  <= x"77F"      when (jr_hud = '1' and jr_mr(5) = '1')   -- off-screen
+--- a/rtl/pacman_video.vhd
++++ b/rtl/pacman_video.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-13 for MiSTer-TATE (RT-Pacman-JrFlip_20261213): Flip Screen turns the Jr. Pac-Man background layout and scroll too
+ --
+ -- A simulation model of Pacman hardware
+ -- Copyright (c) MikeJ - January 2006
+@@ -205,7 +206,11 @@
+ 			-- Gates: I_HBLANK='0' keeps sprite-Y matching + 'match' on the UNscrolled counter (sprites stay put);
+ 			--        jr_hud='0' keeps the HUD score rows (non-scrolling cols) from shearing. Non-Jr untouched.
+ 			if (mod_jr = '1' and jr_hud = '0' and I_HBLANK = '0') then
+-				sum_line := ((I_VCNT(7 downto 0) + jr_scroll) & '1') + (dr & inc);
++				if (I_FLIP = '1') then
++					sum_line := ((I_VCNT(7 downto 0) - jr_scroll) & '1') + (dr & inc); -- xflip inverts this to (not V) + scroll
++				else
++					sum_line := ((I_VCNT(7 downto 0) + jr_scroll) & '1') + (dr & inc);
++				end if;
+ 			else
+ 				sum_line := sum;
+ 			end if;

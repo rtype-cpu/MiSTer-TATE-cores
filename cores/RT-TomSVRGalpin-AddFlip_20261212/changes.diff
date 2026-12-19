@@ -1,0 +1,120 @@
+--- a/galpin/cfg/macros.def
++++ b/galpin/cfg/macros.def
+@@ -6,6 +6,8 @@
+ JTFRAME_HEIGHT=224
+ JTFRAME_BUTTONS=4
+ JTFRAME_CREDITS
++# Added 180-degree flip (the board has none). Status bit 1 (O1), video page, default Off.
++CORE_OSD=P1O1,Flip 180 (added),Off,On;
+ 
+ # SDRAM layout (download offsets)
+ JTFRAME_BA1_START=0x400000
+--- a/galpin/hdl/jtgalpin_fg.v
++++ b/galpin/hdl/jtgalpin_fg.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-TomSVRGalpin-AddFlip_20261212): added flip: bitmap, tilemap and sprites read mirrored, no buffer
+ /* SPDX-FileCopyrightText: 2026 Tom Sveen
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Gals Pinball foreground tilemap: 64x32 tiles of 16x8 pixels, 4bpp, no scroll.
+@@ -10,6 +11,7 @@
+     input              clk,
+     input              pxl_cen,
+     input              hs,
++    input              flip,        // added 180-degree flip
+     input       [ 8:0] vrender,
+     input       [ 8:0] vdump,
+     input       [ 9:0] hdump,
+@@ -42,7 +44,7 @@
+ reg  [ 3:0] pen;
+ wire        we = st == WRITE;
+ wire [ 9:0] waddr = { lbuf, col, half, k };
+-wire [ 9:0] raddr = { vdump[0], hdump[8:0] };
++wire [ 9:0] raddr = { vdump[0], flip ? ~hdump[8:0] : hdump[8:0] };   // flip: 0-511 reads 511-0
+ // render the next line during the whole current line (the buffer being shown is the other half)
+ reg         start, hzero_l;
+ always @(posedge clk) begin
+@@ -75,7 +77,7 @@
+         hs_l <= hs;
+         case( st )
+             IDLE: if( start ) begin
+-                line <= vrender[7:0];
++                line <= flip ? ~vrender[7:0] : vrender[7:0];   // flip: lines 16-239 show 239-16
+                 lbuf <= vrender[0];
+                 col  <= 0;
+                 half <= 0;
+--- a/galpin/hdl/jtgalpin_game.v
++++ b/galpin/hdl/jtgalpin_game.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-TomSVRGalpin-AddFlip_20261212): added flip: bitmap, tilemap and sprites read mirrored, no buffer
+ /* SPDX-FileCopyrightText: 2026 Tom Sveen
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Gals Pinball / Hot Pinball (Comad) on JTFRAME (Jose Tejada, jotego). Personal build. */
+@@ -9,6 +10,9 @@
+ wire [ 7:0] snd_cmd, in0, in1, sys;
+ wire        snd_nmi;
+ wire [ 1:0] pcen;
++reg         flip = 0;   // added: OSD "Flip 180 (added)" (status bit 1); the original board has no flip
++
++always @(posedge clk) flip <= status[1];
+ 
+ assign dip_flip   = 1'b0;
+ assign debug_view = 8'd0;
+@@ -94,6 +98,7 @@
+     .pxl_cen            ( pxl_cen           ),
+     .gfx_en             ( gfx_en            ),
+     .debug_bus          ( debug_bus         ),
++    .flip               ( flip              ),
+     .vidram_video_addr  ( vidram_video_addr ),
+     .vidram_video_dout  ( vidram_video_dout ),
+     .colram_video_addr  ( colram_video_addr ),
+--- a/galpin/hdl/jtgalpin_video.v
++++ b/galpin/hdl/jtgalpin_video.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-TomSVRGalpin-AddFlip_20261212): added flip: bitmap, tilemap and sprites read mirrored, no buffer
+ /* SPDX-FileCopyrightText: 2026 Tom Sveen
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Gals Pinball video: 512x224 visible (MAME rows 16-239), 704x262 total */
+@@ -8,6 +9,7 @@
+     input              pxl_cen,
+     input       [ 3:0] gfx_en,
+     input       [ 7:0] debug_bus,
++    input              flip,        // added 180-degree flip (not on the original board)
+ 
+     output      [11:1] vidram_video_addr,
+     input       [15:0] vidram_video_dout,
+@@ -49,7 +51,15 @@
+ wire [ 7:0] fg_pxl;
+ wire [ 8:0] obj_pxl;
+ 
+-assign bg_video_addr = { vdump[7:0], hdump[8:0] };
++// Added 180-degree flip: every layer is still drawn in the original screen coordinates; only the
++// line that is looked up and the read position are mirrored, with the same latency as stock.
++// Visible: hdump 0-511 shows 511-0, vdump 16-239 shows 239-16. Sprites: the scan for vrender r is
++// shown on line r+1 (line buffer swaps at HS), so the flipped scan line is 255-2-r.
++wire [ 8:0] hrd      = flip ? ~hdump[8:0] : hdump[8:0];
++wire [ 9:0] obj_hdump = flip ? 10'd511 - hdump : hdump;
++wire [ 8:0] obj_vrender = flip ? 9'd253 - vrender : vrender;
++
++assign bg_video_addr = { flip ? ~vdump[7:0] : vdump[7:0], hrd };
+ assign LHBL = hbl_sh[1];
+ assign LVBL = vbl_sh[1];
+ 
+@@ -79,6 +89,7 @@
+     .clk        ( clk               ),
+     .pxl_cen    ( pxl_cen           ),
+     .hs         ( HS                ),
++    .flip       ( flip              ),
+     .vrender    ( vrender           ),
+     .vdump      ( vdump             ),
+     .hdump      ( hdump             ),
+@@ -101,8 +112,8 @@
+     .lvbl       ( lvbl              ),
+     .hs         ( HS                ),
+     .frame      ( frame             ),
+-    .hdump      ( hdump             ),
+-    .vrender    ( vrender           ),
++    .hdump      ( obj_hdump         ),
++    .vrender    ( obj_vrender       ),
+     .yoffset    ( 9'h1fe            ),   // -2 lines (measured against MAME)
+     .hoffset    ( OBJ_HOFFSET ^ debug_bus[3:0] ),
+     .ram_addr   ( objram_video_addr ),

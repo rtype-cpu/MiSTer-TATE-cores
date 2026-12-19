@@ -1,0 +1,18 @@
+--- a/cores/f1gpr2/hdl/jtf1gpr2_video.v
++++ b/cores/f1gpr2/hdl/jtf1gpr2_video.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jtf1gpr2_20261212): flipped text layer offsets fixed
+ /*  SPDX-FileCopyrightText: © 2026 Andrea Bogazzi
+     SPDX-License-Identifier: GPL-3.0-or-later
+     Date: 25-10-2026 */
+@@ -113,8 +114,8 @@
+     .hsize      ( HB_START  ),
+     .vsize      ( VB_START  ),
+     .vdump      ( vdump     ),
+-    .scrx       ( fg_scrx + (flip ? 9'd160 : 9'd80) ),
+-    .scry       ( fg_scry + (flip ? 9'd10 : 9'd18)  ),
++    .scrx       ( fg_scrx + (flip ? 9'd274 : 9'd80) ),
++    .scry       ( fg_scry + (flip ? 9'd9  : 9'd18)  ),
+ 
+     .fgv_addr   ( fgv_addr  ),
+     .fgv_dout   ( fgv_dout  ),

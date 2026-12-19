@@ -1,0 +1,152 @@
+--- a/Arcade-Tank.sv
++++ b/Arcade-Tank.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-Tank-AddFlip_20261212): added flip: field store read backwards, one field late
+ //============================================================================
+ //
+ //  Tank (Kee Games / Atari, 1974) - MiSTer FPGA Core
+@@ -74,6 +75,7 @@
+         "O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+         // Orientation and Scale act on the HDMI picture only.
+         "O[4],Orientation,Original,Flip;",
++        "O[48],Flip 180 (added),Off,On;",
+         "O[3:1],Scale,Normal,V-Integer,HV-Integer,Narrower HV-Integer;",
+         "O[16],Maze,Original,Alternate;",
+         "O[17],Coin Mode,25c,50c;",
+@@ -305,16 +307,49 @@
+ 
+     // 1. Register the native raster on clk_sys (video_r is combinational in
+     //    tank_core) and toggle a flag every clk_sys cycle.
++    // Flip 180 (added, not on the original board): frame store read backwards.
++    // Each field is stored as it is drawn and the previous field (the other
++    // interlace field) is read back from its end, so the woven 504-line
++    // picture turns 180 degrees with the field order kept.  Analog and HDMI.
++    // The six gray levels are stored as a 3-bit code.
++    wire       af_on = status[48];
++    reg  [2:0] af_code;
++    always @(*) case (video_r)
++        8'h14: af_code = 3'd1;  8'h40: af_code = 3'd2;  8'h55: af_code = 3'd3;
++        8'hE0: af_code = 3'd4;  8'hFF: af_code = 3'd5;  default: af_code = 3'd0;
++    endcase
++    wire [2:0] af_q;
++    wire       af_hs, af_vs, af_hb, af_vb;
++    reg        af_fl1, af_fl2;
++    always @(posedge clk_sys) begin af_fl1 <= field; af_fl2 <= af_fl1; end
++    addflip180 #(.DW(3), .AW(18)) u_addflip180
++    (
++        .clk(clk_sys), .ce(1'b1), .rgb_in(af_code),
++        .hs_in(HSync), .vs_in(VSync), .hb_in(~de), .vb_in(VBlank),
++        .rgb_out(af_q), .hs_out(af_hs), .vs_out(af_vs), .hb_out(af_hb), .vb_out(af_vb)
++    );
++    reg [7:0] af_pix;
++    always @(*) case (af_q)
++        3'd1: af_pix = 8'h14;  3'd2: af_pix = 8'h40;  3'd3: af_pix = 8'h55;
++        3'd4: af_pix = 8'hE0;  3'd5: af_pix = 8'hFF;  default: af_pix = 8'h00;
++    endcase
++    wire [7:0] o_pix = af_on ? af_pix : video_r;
++    wire       o_hs  = af_on ? af_hs  : HSync;
++    wire       o_vs  = af_on ? af_vs  : VSync;
++    wire       o_de  = af_on ? ~af_hb : de;
++    wire       o_vb  = af_on ? af_vb  : VBlank;
++    wire       o_fl  = af_on ? af_fl2 : field;
++
+     reg [7:0] nat_pix = 8'd0;
+     reg       nat_hs = 1'b0, nat_vs = 1'b0, nat_de = 1'b0, nat_vb = 1'b1, nat_fl = 1'b0;
+     reg       nat_tog = 1'b0;
+     always @(posedge clk_sys) begin
+-        nat_pix <= video_r;              // R = G = B (grayscale raster)
+-        nat_hs  <= HSync;
+-        nat_vs  <= VSync;
+-        nat_de  <= de;
+-        nat_vb  <= VBlank;
+-        nat_fl  <= field;
++        nat_pix <= o_pix;                // R = G = B (grayscale raster)
++        nat_hs  <= o_hs;
++        nat_vs  <= o_vs;
++        nat_de  <= o_de;
++        nat_vb  <= o_vb;
++        nat_fl  <= o_fl;
+         nat_tog <= ~nat_tog;
+     end
+ 
+@@ -481,10 +516,10 @@
+     (
+         .clk            (clk_sys),       // native raster, before CRT Adjust
+         .ce             (ce_pix),
+-        .pix            (video_r),       // R = G = B (grayscale raster)
+-        .vs             (VSync),
+-        .de             (de),
+-        .fl             (field),         // 1 = the field drawn half a line lower
++        .pix            (o_pix),         // R = G = B (grayscale raster)
++        .vs             (o_vs),
++        .de             (o_de),
++        .fl             (o_fl),         // 1 = the field drawn half a line lower
+         .mode           (orientation),
+         .video_rotated  (video_rotated),
+ 
+--- a/files.qip
++++ b/files.qip
+@@ -28,6 +28,7 @@
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/video/crt_adjust.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/video/rotate_ddr_fifo.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/video/tank_rotate.sv
++set_global_assignment -name SYSTEMVERILOG_FILE rtl/addflip180.sv
+ 
+ # Sound: engines, shot and explosion
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/sound/tank_sound.sv
+--- /dev/null
++++ b/rtl/addflip180.sv
+@@ -0,0 +1,53 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-Tank-AddFlip_20261212): added flip: field store read backwards, one field late
++// addflip180: Flip 180 (added, not on the original board).
++// Double-buffered frame store: the active pixels of each frame are written in
++// order, and the previous frame is read out backwards at the same time, which
++// turns the picture 180 degrees. Sync and blank pass through with the same
++// one-pixel delay as the picture, so line and frame timing are unchanged.
++module addflip180 #(parameter DW = 9, parameter AW = 16)
++(
++	input               clk,
++	input               ce,       // one pulse per pixel, sampled mid-pixel
++	input      [DW-1:0] rgb_in,
++	input               hs_in, vs_in, hb_in, vb_in,
++	output reg [DW-1:0] rgb_out,
++	output reg          hs_out, vs_out, hb_out, vb_out
++);
++
++reg [DW-1:0] mem0 [0:(1<<AW)-1];
++reg [DW-1:0] mem1 [0:(1<<AW)-1];
++reg [DW-1:0] q0, q1;
++reg [AW-1:0] wa, ra, nlast;
++reg          wbank, rbank, old_vb, act_d, hs_d, vs_d, hb_d, vb_d;
++
++wire active = ~hb_in & ~vb_in;
++
++always @(posedge clk) begin
++	q0 <= mem0[ra];
++	q1 <= mem1[ra];
++end
++
++always @(posedge clk) if (ce) begin
++	old_vb <= vb_in;
++	if (vb_in & ~old_vb) begin            // frame done: swap banks
++		wbank <= ~wbank;
++		nlast <= wa;
++		wa    <= 0;
++	end
++	else if (active) begin
++		if (wbank) mem1[wa] <= rgb_in;
++		else       mem0[wa] <= rgb_in;
++		if (~&wa) wa <= wa + 1'd1;
++	end
++
++	ra    <= nlast - 1'd1 - wa;           // same pixel of the previous frame, counted from the end
++	rbank <= ~wbank;
++	act_d <= active;
++	{hs_d, vs_d, hb_d, vb_d} <= {hs_in, vs_in, hb_in, vb_in};
++
++	// q0/q1 now hold the word addressed on the previous ce
++	{hs_out, vs_out, hb_out, vb_out} <= {hs_d, vs_d, hb_d, vb_d};
++	rgb_out <= act_d ? (rbank ? q1 : q0) : {DW{1'b0}};
++end
++
++endmodule

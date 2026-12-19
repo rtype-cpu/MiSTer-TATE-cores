@@ -1,0 +1,116 @@
+--- a/Arcade-RingKing.sv
++++ b/Arcade-RingKing.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-RingKing_20261211): board flip latch
+ //============================================================================
+ //
+ //  This program is free software; you can redistribute it and/or modify it
+@@ -52,6 +53,7 @@
+ 	"-;",
+ 	"H0O89,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+ 	"O5,Orientation,Vert,Horz;",
++	"O6,Flip (CCW),Off,On;",
+ 	"OFH,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+ 	"-;",
+ 	"DIP;",
+@@ -198,7 +200,7 @@
+ 	.hs              ( core_hs          ),
+ 	.ce_pix          ( core_ce_pix      ),
+ 	.sound           ( core_sound       ),
+-	.vflip           ( 1'b0             )
++	.vflip           ( status[6]        )
+ );
+ 
+ wire no_rotate = status[5];
+--- a/rtl/core.v
++++ b/rtl/core.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-RingKing_20261211): board flip latch
+ 
+ module core (
+     input         clk_sys,
+@@ -539,6 +540,15 @@
+             main_ctrl_reg <= main_data_out[5:0];
+     end
+ 
++    // flip screen latch (MAME kingofb f800_w: data & 0x80), XOR the OSD flip
++    reg flip_latch;
++    always @(posedge clk_sys) begin
++        if (reset)
++            flip_latch <= 1'b0;
++        else if (~main_wr_n && main_ctrl_cs && main_addr[1:0] == 2'd0)
++            flip_latch <= main_data_out[7];
++    end
++
+     wire main_nmi_en = main_ctrl_reg[5];
+ 
+     // main data bus mux
+@@ -945,6 +955,13 @@
+ 
+     assign ce_pix = ce_pix_clk;
+ 
++    // flipped render coordinates: exact 180-degree mirror of the visible window (BG/FG 3-pixel pipeline, sprites 2, sprites one line late)
++    wire       flip = flip_latch ^ vflip;
++    wire [8:0] hr_t = flip ? 9'd287 - hcnt : hcnt;
++    wire [8:0] hr_s = flip ? 9'd289 - hcnt : hcnt;
++    wire [8:0] vr_t = flip ? 9'd255 - vcnt : vcnt;
++    wire [8:0] vr_s = flip ? 9'd253 - vcnt : vcnt;
++
+     // reg cpu_nmi_n;
+     // always @(posedge clk_sys) begin
+     //     if (reset)
+@@ -985,8 +1002,8 @@
+ 
+     // RENDERING
+ 
+-    wire [7:0] bg_hpos = hcnt[7:0] - 8'd16;
+-    wire [7:0] bg_vpos = vcnt[7:0] - scroll_y;
++    wire [7:0] bg_hpos = hr_t[7:0] - 8'd16;
++    wire [7:0] bg_vpos = vr_t[7:0] - scroll_y;
+     wire [3:0] bg_tile_col = bg_hpos[7:4];
+     wire [3:0] bg_tile_row = bg_vpos[7:4];
+     wire [3:0] bg_pixel_x  = bg_hpos[3:0];
+@@ -1124,7 +1141,7 @@
+                     spr_scan_state <= 4'd2;
+                 end
+                 4'd2: begin
+-                    if ((vcnt[7:0] - spr_spriteram_qb) < 5'd16) begin
++                    if ((vr_s[7:0] - spr_spriteram_qb) < 5'd16) begin
+                         spr_scan_y_r <= spr_spriteram_qb;
+                         spr_scan_state <= 4'd3;
+                     end
+@@ -1149,9 +1166,9 @@
+                         scan_code_r <= {spr_scan_attr_r[1:0], spr_spriteram_qb};
+                         scan_bank_r <= spr_scan_attr_r[2];
+                         if (spr_scan_attr_r[7])
+-                            scan_py_r <= vcnt[3:0] - spr_scan_y_r[3:0];
++                            scan_py_r <= vr_s[3:0] - spr_scan_y_r[3:0];
+                         else
+-                            scan_py_r <= 4'd15 - (vcnt[3:0] - spr_scan_y_r[3:0]);
++                            scan_py_r <= 4'd15 - (vr_s[3:0] - spr_scan_y_r[3:0]);
+ 
+                         if (~spr_buf_rd) begin
+                             spr_buf_color_B[spr_line_count_wr] <= spr_scan_attr_r[6:4];
+@@ -1223,9 +1240,9 @@
+             for (spr_i = 63; spr_i >= 0; spr_i = spr_i - 1) begin
+                 if (!spr_match_valid && spr_i < spr_line_count_rd) begin
+                     pe_x = spr_buf_rd ? spr_buf_x_B[spr_i] : spr_buf_x_A[spr_i];
+-                    if (hcnt >= {1'b0, pe_x} + 9'd16 && hcnt < {1'b0, pe_x} + 9'd32) begin
++                    if (hr_s >= {1'b0, pe_x} + 9'd16 && hr_s < {1'b0, pe_x} + 9'd32) begin
+                         pe_pdata = spr_buf_rd ? spr_buf_pdata_B[spr_i] : spr_buf_pdata_A[spr_i];
+-                        pe_px = hcnt[3:0] - pe_x[3:0];
++                        pe_px = hr_s[3:0] - pe_x[3:0];
+                         pe_pixel = pe_px[3] ?
+                             {pe_pdata[8 + pe_px[2:0]], pe_pdata[24 + pe_px[2:0]], pe_pdata[40 + pe_px[2:0]]} :
+                             {pe_pdata[pe_px[2:0]], pe_pdata[16 + pe_px[2:0]], pe_pdata[32 + pe_px[2:0]]};
+@@ -1274,8 +1291,8 @@
+         end
+     end
+ 
+-    wire [7:0] fg_hpos = hcnt[7:0] - 8'd16;
+-    wire [7:0] fg_vpos = vcnt[7:0];
++    wire [7:0] fg_hpos = hr_t[7:0] - 8'd16;
++    wire [7:0] fg_vpos = vr_t[7:0];
+     wire [4:0] fg_tile_col = fg_hpos[7:3];
+     wire [4:0] fg_tile_row = fg_vpos[7:3];
+     wire [2:0] fg_pixel_x  = fg_hpos[2:0];

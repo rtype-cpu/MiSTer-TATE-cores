@@ -1,0 +1,199 @@
+--- a/rtl/cninja/jtcninja_deco16.v
++++ b/rtl/cninja/jtcninja_deco16.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-Deco156Simple_20261211): the game's own test-menu flip bit honoured
+ /*  This file is part of JTCORES. GPLv3. See jtcninja_game.v header.
+ 
+     jtcninja_deco16 - faithful single-playfield renderer for the Data East
+@@ -36,7 +37,8 @@
+     parameter PXLW  = 8,     // output pixel = {colour[3:0], pixel[3:0]}
+     parameter BANKW = 1,     // # bank bits above the 12-bit tile code (cninja=1; osman deco16ic bank_cb=2)
+     parameter COLS  = 34,    // # of 8px columns drawn per line (cninja 256px+margin=34; osman 320px=42)
+-    parameter HLAST = 375    // last hdump value of the line (wraps to 0 on the next pxl_cen)
++    parameter HLAST = 375,   // last hdump value of the line (wraps to 0 on the next pxl_cen)
++    parameter [9:0] XFLIP = 10'd319  // flip: source X shown at screen X=0 is scroll+XFLIP (319 for the 16x16 engine, 321 for 8x8: one more pixel of pipeline)
+ )(
+     input             rst,
+     input             clk,
+@@ -44,7 +46,7 @@
+     input             hs,
+     input      [ 8:0] vdump,          // line being scanned out right now
+     input      [ 8:0] hdump,
+-    input             flip,           // screen flip (vertical only, see note below)
++    input             flip,           // screen flip: vertical and horizontal (osman: deco16ic control word 0 bit 7)
+ 
+     input             fullheight,     // 1 = 64 rows (else 32); cols always 64
+     input      [15:0] scrollx,
+@@ -96,6 +98,7 @@
+            XW1=9, XW2=10, CW1=11, CW2=12;
+ reg  [ 3:0] st;
+ reg  [ 9:0] xstart, src_x;
++reg  [ 2:0] xfirst;            // first pixel inside column 0 (flip counts down)
+ reg  [ 5:0] colcnt;
+ reg  [ 9:0] mapy;
+ reg  [ 3:0] colour;
+@@ -124,6 +127,9 @@
+ wire [10:0] rs_a  = {1'b0, src_y >> rs_sh};
+ wire [10:0] cs_a  = 11'h200 + {2'b0, ((src_x[8:0] >> cs_sh) & 9'h1ff)};
+ wire [ 9:0] xnew  = (scrollx[9:0] + (rowscr ? rsram_data[9:0] : 10'd0)) & wmask;
++// Horizontal flip: the source walk runs backwards from scroll+319 (screen X=0 shows the
++// rightmost source pixel), as the chip's own address counter does. No line buffer.
++wire [ 9:0] xflip = (xnew + XFLIP) & wmask;
+ 
+ always @* begin
+     rsram_addr = (st==XRD||st==XW1||st==XW2||st==XSET) ? rs_a : cs_a;
+@@ -148,7 +154,7 @@
+ 
+ always @(posedge clk, posedge rst) begin
+     if( rst ) begin
+-        st<=IDLE; HSl<=0; colcnt<=0; src_x<=0; xstart<=0; mapy<=0;
++        st<=IDLE; HSl<=0; colcnt<=0; src_x<=0; xstart<=0; mapy<=0; xfirst<=0;
+         colour<=0; tfx<=0; tfy<=0; rom_cs<=0; rom_addr<=0;
+         fresh<=0; rom_good<=0; wptr<=0;
+     end else begin
+@@ -166,7 +172,8 @@
+         XW2:  st <= XSET;
+         XSET: begin                        // rowscroll X ready
+             xstart   <= xnew;
+-            src_x    <= xnew & ~10'd7;
++            xfirst   <= flip ? xflip[2:0] : xnew[2:0];
++            src_x    <= (flip ? xflip : xnew) & ~10'd7;
+             st       <= CRD;
+         end
+         CRD:  st <= CW1;                   // rsram=cs_a(src_x) issued
+@@ -201,7 +208,7 @@
+             fifo[wptr[FW-1:0]] <= { gfx, colour, tfx };
+             wptr     <= wptr + 1'd1;
+             colcnt   <= colcnt + 6'd1;
+-            src_x    <= (src_x + 10'd8) & wmask;
++            src_x    <= (flip ? src_x - 10'd8 : src_x + 10'd8) & wmask;
+             st       <= (colcnt>=COLS-6'd1) ? IDLE : CRD;
+         end
+         default: st <= IDLE;
+@@ -217,7 +224,7 @@
+ reg         ctfx, cur_vld, cactive;
+ reg  [ 2:0] pcnt;
+ 
+-wire        pop  = ~fifo_empty & ( !cur_vld | (pxl_cen & cactive & pcnt==3'd7) );
++wire        pop  = ~fifo_empty & ( !cur_vld | (pxl_cen & cactive & pcnt==(flip ? 3'd0 : 3'd7)) );
+ // hdump updates on pxl_cen, so latch on the edge where it WRAPS to 0: pcnt and
+ // hdump must reach their first-visible-pixel values at the same edge.
+ wire        line_top = pxl_cen & hdump==HLAST[8:0];
+@@ -243,9 +250,9 @@
+             rptr <= 0; cur_vld <= 0; cactive <= 0;
+         end else begin
+             if( line_top ) begin
+-                pcnt    <= xstart[2:0];    // skip the pixels left of screen X=0
++                pcnt    <= xfirst;         // skip the pixels left of screen X=0
+                 cactive <= 1;
+-            end else if( pxl_cen && cactive ) pcnt <= pcnt + 3'd1;
++            end else if( pxl_cen && cactive ) pcnt <= flip ? pcnt - 3'd1 : pcnt + 3'd1;
+             if( pop ) begin
+                 { cgfx, ccolour, ctfx } <= fifo_out;
+                 rptr    <= rptr + 1'd1;
+--- a/rtl/cninja/jtcninja_decospr.v
++++ b/rtl/cninja/jtcninja_decospr.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-Deco156Simple_20261211): the game's own test-menu flip bit honoured
+ /*  This file is part of JTCORES. GPLv3. See jtcninja_game.v header.
+ 
+     jtcninja_decospr - Data East DECO sprite generator (decospr / MXC-06 family,
+@@ -34,6 +35,7 @@
+     input             clk,
+     input             pxl_cen,
+     input             flip,            // screen flip
++    input             rev,             // osman game flip: unmirror (whole picture turned 180)
+     input             pswap,           // gfx plane half-swap  (darkseal seallayout only)
+ 
+     input             HS,
+@@ -83,7 +85,7 @@
+ 
+ // vertical zone test (word0 in oram_dout while wsel2==0)
+ always @* begin
+-    vrf  = flip ? 9'd255-vrender : vrender;
++    vrf  = (flip & ~rev) ? 9'd255-vrender : vrender;
+     case( oram_dout[10:9] )
+         0: top = ypos - 9'h10;
+         1: top = ypos - 9'h20;
+@@ -201,7 +203,7 @@
+ // 21-29% for any swap.
+ wire [ 3:0] draw_pxl  = pswap ? { dp[1:0], dp[3:2] } : dp;
+ wire [11:0] buf_wdata = { d_epri, d_pri, d_pal, draw_pxl };
+-wire [ 8:0] buf_waflip= !flip ? buf_waddr : 9'h100 - buf_waddr;
++wire [ 8:0] buf_waflip= rev ? buf_waddr + 9'd65 : !flip ? buf_waddr : 9'h100 - buf_waddr;   // 65: picture matches the unflipped one turned 180 (spare MiSTer screenshots)
+ 
+ always @(posedge clk, posedge rst) begin
+     if( rst ) begin
+--- a/rtl/osman/jtosman_video.v
++++ b/rtl/osman/jtosman_video.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-Deco156Simple_20261211): the game's own test-menu flip bit honoured
+ /*  This file is part of JTCORES. GPLv3. See jtosman_game.v header.
+     Author: Andrea Bogazzi.
+ 
+@@ -104,6 +105,13 @@
+ `endif
+ 
+ wire [15:0] pf1_scrollx, pf1_scrolly, pf2_scrollx, pf2_scrolly, bank_ctl;
++// deco16ic control word 0 bit 7 = flip screen (the game's own "Screen Mode: Reverse")
++reg         pf_flip;
++wire        gflip = flip | pf_flip;
++always @(posedge clk, posedge rst) begin
++    if( rst ) pf_flip <= 0;
++    else if( pf_cs && wr && cpu_addr[4:2]==3'd0 && wmask[0] ) pf_flip <= cpu_dout[7];
++end
+ wire [ 7:0] pf1_ctrl0, pf2_ctrl0, pf1_ctrl1, pf2_ctrl1;
+ jtdeco16ic_mmr #(.SEEK(0)) u_mmr(
+     .rst        ( rst           ),
+@@ -177,6 +185,7 @@
+     .clk       ( clk         ),
+     .pxl_cen   ( pxl_cen     ),
+     .flip      ( ~flip       ),
++    .rev       ( gflip       ),
+     .pswap     ( 1'b1        ),
+     .HS        ( HS          ),
+     .LHBL      ( LHBL        ),
+@@ -206,8 +215,8 @@
+ wire        pf1a_gok, pf1b_gok, pf2a_gok, pf2b_gok;
+ 
+ // pf1 16x16
+-jtcninja_deco16 #(.BANKW(2),.COLS(42),.HLAST(HLAST-9'd1)) u_pf1a_eng(
+-    .rst(rst),.clk(clk),.pxl_cen(pxl_cen),.flip(flip),.fullheight(1'b0),.pswap(1'b0),.rowmajor(1'b0),
++jtcninja_deco16 #(.BANKW(2),.COLS(42),.HLAST(HLAST-9'd1),.XFLIP(10'd319)) u_pf1a_eng(
++    .rst(rst),.clk(clk),.pxl_cen(pxl_cen),.flip(gflip),.fullheight(1'b0),.pswap(1'b0),.rowmajor(1'b0),
+     .scrollx(pf1_scrollx),.scrolly(pf1_scrolly),.bank(bank_ctl[6:4]),
+     .control0(pf1_ctrl0),.control1(pf1_ctrl1 & 8'h7f),
+     .rsram_addr(pf1_rsa),.rsram_data(pf1_rsq),.vdump(vdump),.hdump(hdump),.hs(HS),
+@@ -229,8 +238,8 @@
+     .sdr_ok   ( gfx1a_ok     )
+ );
+ // pf1 8x8
+-jtcninja_deco16 #(.BANKW(2),.COLS(42),.HLAST(HLAST-9'd1)) u_pf1b_eng(
+-    .rst(rst),.clk(clk),.pxl_cen(pxl_cen),.flip(flip),.fullheight(1'b0),.pswap(1'b0),.rowmajor(1'b0),
++jtcninja_deco16 #(.BANKW(2),.COLS(42),.HLAST(HLAST-9'd1),.XFLIP(10'd321)) u_pf1b_eng(
++    .rst(rst),.clk(clk),.pxl_cen(pxl_cen),.flip(gflip),.fullheight(1'b0),.pswap(1'b0),.rowmajor(1'b0),
+     .scrollx(pf1_scrollx),.scrolly(pf1_scrolly),.bank(bank_ctl[6:4]),
+     .control0(pf1_ctrl0),.control1(pf1_ctrl1 | 8'h80),
+     .rsram_addr(),.rsram_data(16'd0),.vdump(vdump),.hdump(hdump),.hs(HS),
+@@ -252,8 +261,8 @@
+     .sdr_ok   ( gfx1c_ok     )
+ );
+ // pf2 16x16
+-jtcninja_deco16 #(.BANKW(2),.COLS(42),.HLAST(HLAST-9'd1)) u_pf2a_eng(
+-    .rst(rst),.clk(clk),.pxl_cen(pxl_cen),.flip(flip),.fullheight(1'b0),.pswap(1'b0),.rowmajor(1'b0),
++jtcninja_deco16 #(.BANKW(2),.COLS(42),.HLAST(HLAST-9'd1),.XFLIP(10'd319)) u_pf2a_eng(
++    .rst(rst),.clk(clk),.pxl_cen(pxl_cen),.flip(gflip),.fullheight(1'b0),.pswap(1'b0),.rowmajor(1'b0),
+     .scrollx(pf2_scrollx),.scrolly(pf2_scrolly),.bank(bank_ctl[14:12]),
+     .control0(pf2_ctrl0),.control1(pf2_ctrl1 & 8'h7f),
+     .rsram_addr(pf2_rsa),.rsram_data(pf2_rsq),.vdump(vdump),.hdump(hdump),.hs(HS),
+@@ -275,8 +284,8 @@
+     .sdr_ok   ( gfx1b_ok     )
+ );
+ // pf2 8x8
+-jtcninja_deco16 #(.BANKW(2),.COLS(42),.HLAST(HLAST-9'd1)) u_pf2b_eng(
+-    .rst(rst),.clk(clk),.pxl_cen(pxl_cen),.flip(flip),.fullheight(1'b0),.pswap(1'b0),.rowmajor(1'b0),
++jtcninja_deco16 #(.BANKW(2),.COLS(42),.HLAST(HLAST-9'd1),.XFLIP(10'd321)) u_pf2b_eng(
++    .rst(rst),.clk(clk),.pxl_cen(pxl_cen),.flip(gflip),.fullheight(1'b0),.pswap(1'b0),.rowmajor(1'b0),
+     .scrollx(pf2_scrollx),.scrolly(pf2_scrolly),.bank(bank_ctl[14:12]),
+     .control0(pf2_ctrl0),.control1(pf2_ctrl1 | 8'h80),
+     .rsram_addr(),.rsram_data(16'd0),.vdump(vdump),.hdump(hdump),.hs(HS),

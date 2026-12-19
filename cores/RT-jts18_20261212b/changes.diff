@@ -1,0 +1,636 @@
+--- a/cores/harier/hdl/jtharier_video.v
++++ b/cores/harier/hdl/jtharier_video.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /* SPDX-FileCopyrightText: 2026 Chris Watson/Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 8-8-2026 */
+@@ -130,6 +131,7 @@
+     .is_57Hz    (               ),
+ 
+     .flip       ( flip          ),
++    .board_flip ( 1'b0          ),
+     .ext_flip   (               ),  // inout, driven by flip inside the module
+     .colscr_en  ( colscr_en     ),  // SCONT1 (PPI0 port C) -- high-score/attract scroll
+     .rowscr_en  ( rowscr_en     ),
+--- a/cores/outrun/hdl/jtoutrun_video.v
++++ b/cores/outrun/hdl/jtoutrun_video.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 10-7-2022 */
+@@ -228,6 +229,7 @@
+ 
+     // Other configuration
+     .flip       ( flip      ),
++    .board_flip ( 1'b0      ),
+     .ext_flip   ( ext_flip  ),
+     .colscr_en  ( 1'b0      ), // unused input on S16B tile maps
+     .rowscr_en  ( 1'b0      ), // unused input on S16B tile maps
+@@ -313,6 +315,7 @@
+         .hstart    ( hstart         ),
+         .hsn       ( ~HS            ),
+         .flip      ( flipx          ),
++        .board_flip( 1'b0           ),
+         .vrender   ( vrender        ),
+         .hdump     ( hdump          ),
+         .pxl       ( obj_pxl        ),
+--- a/cores/s16/cfg/macros.def
++++ b/cores/s16/cfg/macros.def
+@@ -64,6 +64,7 @@
+ JTFRAME_IOCTL_RD=16384
+ # OSD options
+ JTFRAME_OSD_TEST
++CORE_OSD=OF,Board flip,Off,On;
+ 
+ [mister]
+ #Do not enable JTFRAME_CHEAT unless a proper cheat.hex file exists
+--- a/cores/s16/hdl/jts16_char.v
++++ b/cores/s16/hdl/jts16_char.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 10-3-2021 */
+@@ -46,6 +47,7 @@
+ );
+ 
+ parameter MODEL=0;  // 0 = S16A, 1 = S16B
++parameter FLIP_DLY=0; // extra pixel delay of the flipped image
+ 
+ wire [15:0] scan;
+ reg  [10:0] scan_addr;
+@@ -148,9 +150,24 @@
+ reg [23:0] pxl_data;
+ reg [ 3:0] attr, attr0;
+ 
+-assign pxl = { attr,
++wire [6:0] pxl_raw = { attr,
+     flip ? { pxl_data[16], pxl_data[ 8], pxl_data[0] } :
+            { pxl_data[23], pxl_data[15], pxl_data[7] } };
++
++generate
++    if( FLIP_DLY>0 ) begin : flip_delay
++        wire [6:0] pxl_dly;
++        jtframe_sh #(.W(7),.L(FLIP_DLY)) u_dly(
++            .clk    ( clk       ),
++            .clk_en ( pxl_cen   ),
++            .din    ( pxl_raw   ),
++            .drop   ( pxl_dly   )
++        );
++        assign pxl = flip ? pxl_dly : pxl_raw;
++    end else begin : no_delay
++        assign pxl = pxl_raw;
++    end
++endgenerate
+ 
+ function [7:0] shift;
+     input [7:0] din;
+--- a/cores/s16/hdl/jts16_game.v
++++ b/cores/s16/hdl/jts16_game.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 6-3-2021 */
+@@ -66,6 +67,10 @@
+ wire        snd_irqn, snd_ack;
+ 
+ wire        flip, video_en, sound_en;
++// OSD board flip: inverts the board flip control line that the CPU writes,
++// so games without a flip setting can be shown upside down
++wire        board_flip = status[15];
++wire        vflip      = flip ^ board_flip;
+ 
+ // Cabinet inputs
+ wire [ 7:0] dipsw_a, dipsw_b;
+@@ -299,7 +304,8 @@
+     .pal_dout   ( pal_dout  ),
+     .obj_dout   ( obj_dout  ),
+ 
+-    .flip       ( flip      ),
++    .flip       ( vflip     ),
++    .board_flip ( board_flip),
+     .ext_flip   ( dip_flip  ),
+     .colscr_en  ( colscr_en ),
+     .rowscr_en  ( rowscr_en ),
+--- a/cores/s16/hdl/jts16_mmr.v
++++ b/cores/s16/hdl/jts16_mmr.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 10-3-2021 */
+@@ -7,6 +8,7 @@
+     input              clk,
+ 
+     input              flip,
++    input              board_flip, // set when the OSD board flip inverts flip
+     // CPU interface
+     input              char_cs,
+     input      [11:1]  cpu_addr,
+@@ -122,8 +124,10 @@
+         end
+     end else begin
+         if( MODEL==0 ) begin
+-            scr1_pages <= flip ? scr1_pages_flip : scr1_pages_nofl;
+-            scr2_pages <= flip ? scr2_pages_flip : scr2_pages_nofl;
++            // the flipped page registers follow the flip bit the CPU wrote,
++            // games that never flip do not program them
++            scr1_pages <= (flip^board_flip) ? scr1_pages_flip : scr1_pages_nofl;
++            scr2_pages <= (flip^board_flip) ? scr2_pages_flip : scr2_pages_nofl;
+         end else begin
+             scr1_pages <= altscr1_en ? scr1_pages_alt : scr1_pages_std;
+             scr2_pages <= altscr2_en ? scr2_pages_alt : scr2_pages_std;
+--- a/cores/s16/hdl/jts16_obj.v
++++ b/cores/s16/hdl/jts16_obj.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 12-3-2021 */
+@@ -23,6 +24,7 @@
+ 
+     // Video signal
+     input              flip,
++    input              board_flip,
+     input              hstart,
+     input              hsn,
+     input      [ 8:0]  vrender,
+@@ -34,6 +36,7 @@
+ /* verilator lint_off WIDTH */
+ parameter        MODEL=0;  // 0 = S16A, 1 = S16B
+ parameter  [8:0] PXL_DLY=MODEL ? 9'd19 : 9'd14;
++parameter  [8:0] BFLIP_DLY=MODEL ? 9'd0 : 9'd10; // lines up the sprites with the tilemaps
+ /* verilator lint_on WIDTH */
+ 
+ // Object scan
+@@ -97,6 +100,7 @@
+ 
+     // Video signal
+     .flip      ( flip           ),
++    .board_flip( board_flip     ),
+     .hstart    ( hstart         ),
+     .vrender   ( vrender        )
+ );
+@@ -135,7 +139,7 @@
+ localparam [8:0] FLIP_START = 9'hb0-HOBJ_START; //9'hc0-before
+ 
+ always @(posedge clk) begin
+-    if( !hsn ) hobj <= (flip ? (FLIP_START-9'd1) : HOBJ_START);// + {debug_bus[7], debug_bus};
++    if( !hsn ) hobj <= (flip ? (FLIP_START-9'd1+(board_flip ? BFLIP_DLY : 9'd0)) : HOBJ_START);// + {debug_bus[7], debug_bus};
+     else if(pxl_cen) hobj<= flip ? hobj-1'd1 : hobj+1'd1;
+ end
+ 
+--- a/cores/s16/hdl/jts16_obj_scan.v
++++ b/cores/s16/hdl/jts16_obj_scan.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 12-3-2021 */
+@@ -27,6 +28,7 @@
+ 
+     // Video signal
+     input              flip,
++    input              board_flip, // the flip comes from the OSD: the game does not turn the sprites itself
+     input              hstart,
+     input      [ 8:0]  vrender
+ );
+@@ -68,7 +70,8 @@
+ 
+ reg  [7:0] top, bottom;
+ wire       inzone = vrender[7:0]>=top && bottom>vrender[7:0];
+-wire       badobj = top >= bottom;
++wire       badobj = board_flip ? tbl_dout[7:0] >= tbl_dout[15:8] : top >= bottom;
++wire       eotobj = (board_flip ? tbl_dout[15:8] : bottom) >= 8'hf0;
+ 
+ generate
+      if( MODEL==0 )
+@@ -79,8 +82,20 @@
+     wire hide = MODEL && st==3 && tbl_dout[14];
+ `endif
+ 
++// OSD board flip: the row to draw is counted from the bottom of the sprite
++localparam [7:0] BFLIP = MODEL ? 8'd224 : 8'd222; // S16A draws on the next line
++reg         [7:0] nline;   // number of sprite rows up to the current one
++reg         [8:0] mline;   // same, after vertical zoom
++wire        [4:0] vz      = MODEL ? tbl_dout[9:5] : 5'd0;
++wire       [12:0] zskip   = nline * vz;
++wire signed [9:0] mline_s = { 1'b0, mline };
++wire signed [25:0] bflip_delta = pitch * mline_s;
++
+ always @* begin
+-    if (!flip) begin
++    if( board_flip ) begin
++        bottom = tbl_dout[ 7:0] >= BFLIP ? 8'd0 : BFLIP-tbl_dout[ 7:0];
++        top    = tbl_dout[15:8] >= BFLIP ? 8'd0 : BFLIP-tbl_dout[15:8];
++    end else if (!flip) begin
+         top    = tbl_dout[ 7:0];
+         bottom = tbl_dout[15:8];
+     end else begin
+@@ -127,8 +142,9 @@
+             end
+             1: begin
+                 if( !stop ) begin
+-                    visible <= inzone;
+-                    if( MODEL==0 && bottom>=8'hf0 ) begin
++                    visible <= inzone & ~(board_flip & badobj);
++                    nline   <= bottom - vrender[7:0];
++                    if( MODEL==0 && eotobj ) begin
+                         st <= 0; // Done
+                     end else if( MODEL==0 && (!inzone || badobj) ) begin
+                         // For S16A there is no end-of-table (EOT) bit, so we
+@@ -175,12 +191,14 @@
+                     bank <= {1'b0, tbl_dout[6:4] };
+                     prio <= tbl_dout[1:0];
+                 end
++                if( MODEL==0 ) mline <= {1'b0,nline};
+             end
+             ST_PREZOOM: begin
+-                zoom <= next_zoom;
++                zoom  <= next_zoom;
++                mline <= {1'b0,nline} + {1'b0,zskip[12:5]};
+             end
+             ST_SCRATCH: begin
+-                offset   <= next_offset;
++                offset   <= board_flip ? offset + bflip_delta[15:0] : next_offset;
+                 tbl_we   <= 1;
+                 zoom_sel <= 0;
+             end
+--- a/cores/s16/hdl/jts16_scr.v
++++ b/cores/s16/hdl/jts16_scr.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 11-3-2021 */
+@@ -49,6 +50,7 @@
+ parameter [9:0] ROW_PXL_DLY=PXL_DLY;
+ parameter [8:0] HB_END=9'h70, HSCAN0 = 9'h70; //HB_END-9'd24-PXL_DLY[8:0];
+ /* verilator lint_on WIDTH */
++parameter [8:0] FLIP_OFS=9'hc0; // position of the flipped image
+ parameter       MODEL=0;  // 0 = S16A, 1 = S16B
+ 
+ reg  [10:0] scan_addr;
+@@ -96,7 +98,7 @@
+         2'b01: page = pages[ 3: 0]; // lower right
+     endcase
+     if( MODEL==0 ) page[3]=0; // Only 3-bit pages for System 16A
+-    hdly = flip ? 9'hc0 -hdump : hdump;
++    hdly = flip ? FLIP_OFS-hdump : hdump;
+ end
+ 
+ reg [1:0] map_st;
+--- a/cores/s16/hdl/jts16_tilemap.v
++++ b/cores/s16/hdl/jts16_tilemap.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 7-3-2021 */
+@@ -31,6 +32,7 @@
+ 
+     // Other configuration
+     input              flip,
++    input              board_flip,
+     inout              ext_flip,
+     input              colscr_en,
+     input              rowscr_en,
+@@ -107,6 +109,8 @@
+ parameter       HS_END = 9'h09E; // for System 16B 4.8us measured in PCB
+ 
+ parameter [9:0] SCR2_DLY= MODEL ? 10'd9 : 10'd17;
++parameter [8:0] SCR_FLIP= 9'hc0;  // position of the flipped scroll layers
++parameter       CHAR_FLIP_DLY=0; // extra pixel delay of the flipped text layer
+ parameter [9:0] SCR1_DLY= SCR2_DLY;
+ parameter [9:0] ROWSCR2_DLY = SCR2_DLY;
+ parameter [9:0] ROWSCR1_DLY = SCR1_DLY;
+@@ -176,6 +180,7 @@
+     .clk       ( clk            ),
+ 
+     .flip      ( flip           ),
++    .board_flip( board_flip     ),
+     // CPU interface
+     .char_cs   ( char_cs        ),
+     .cpu_addr  ( cpu_addr[11:1] ),
+@@ -201,7 +206,7 @@
+     .st_dout    ( st_dout       )
+ );
+ 
+-jts16_char #(.MODEL(MODEL)) u_char(
++jts16_char #(.MODEL(MODEL),.FLIP_DLY(CHAR_FLIP_DLY)) u_char(
+     .rst       ( rst            ),
+     .clk       ( clk            ),
+     .pxl2_cen  ( pxl2_cen       ),
+@@ -244,7 +249,7 @@
+     .debug_bus ( debug_bus      )
+ );
+ 
+-jts16_scr #(.PXL_DLY(SCR1_DLY),.ROW_PXL_DLY(ROWSCR1_DLY),.HB_END(HB_END),.MODEL(MODEL)) u_scr1(
++jts16_scr #(.PXL_DLY(SCR1_DLY),.ROW_PXL_DLY(ROWSCR1_DLY),.HB_END(HB_END),.FLIP_OFS(SCR_FLIP),.MODEL(MODEL)) u_scr1(
+     .rst       ( rst            ),
+     .clk       ( clk            ),
+     .pxl2_cen  ( pxl2_cen       ),
+@@ -284,7 +289,7 @@
+     .bad       ( scr1_bad       )
+ );
+ 
+-jts16_scr #(.PXL_DLY(SCR2_DLY[8:0]),.ROW_PXL_DLY(ROWSCR2_DLY[8:0]),.MODEL(MODEL)) u_scr2(
++jts16_scr #(.PXL_DLY(SCR2_DLY[8:0]),.ROW_PXL_DLY(ROWSCR2_DLY[8:0]),.FLIP_OFS(SCR_FLIP),.MODEL(MODEL)) u_scr2(
+     .rst       ( rst            ),
+     .clk       ( clk            ),
+     .pxl2_cen  ( pxl2_cen       ),
+--- a/cores/s16/hdl/jts16_video.v
++++ b/cores/s16/hdl/jts16_video.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 7-3-2021 */
+@@ -27,6 +28,7 @@
+ 
+     // Other configuration
+     input              flip,
++    input              board_flip,
+     inout              ext_flip,
+     input              colscr_en,
+     input              rowscr_en,
+@@ -113,6 +115,7 @@
+ 
+     // Other configuration
+     .flip       ( flip      ),
++    .board_flip ( board_flip),
+     .ext_flip   ( ext_flip  ),
+     .colscr_en  ( colscr_en ),  // unconnected in MODEL 1
+     .rowscr_en  ( rowscr_en ),
+@@ -192,6 +195,7 @@
+     .hstart    ( hstart         ),
+     .hsn       ( ~HS            ),
+     .flip      ( flipx          ),
++    .board_flip( board_flip     ),
+     .vrender   ( MODEL==1 ? vrender : vdump ), // using vdump here breaks WB3 title screen
+     .hdump     ( hdump          ),
+     .pxl       ( obj_pxl        ),
+--- a/cores/s18/cfg/macros.def
++++ b/cores/s18/cfg/macros.def
+@@ -47,6 +47,6 @@
+ JTFRAME_SKIP
+ 
+ [mister|sidi128]
+-CORE_OSD=OE,Video timing,60 Hz,Original 57 Hz;
++CORE_OSD=OE,Video timing,60 Hz,Original 57 Hz;OF,Board flip,Off,On;
+ DUAL_RATE
+ JTFRAME_RATE=60.10
+--- a/cores/s18/hdl/jts18_game.v
++++ b/cores/s18/hdl/jts18_game.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 25-4-2024 */
+@@ -22,6 +23,9 @@
+ wire [ 7:0] tile_bank;
+ wire [ 2:0] vdp_prio;
+ wire        flip, vdp_en, vid16_en, sound_en, gray_n, vint;
++// OSD board flip: inverts the board flip control line that the CPU writes
++wire        board_flip = status[15];
++wire        vflip      = flip ^ board_flip;
+ 
+ // SDRAM interface
+ wire        vram_cs, ram_cs;
+@@ -231,7 +235,8 @@
+     .pxl2_48cen ( pxl2_48cen),
+     .pxl_48cen  ( pxl_48cen ),
+ 
+-    .flip       ( flip      ),
++    .flip       ( vflip     ),
++    .board_flip ( board_flip),
+     .ext_flip   ( dip_flip  ),
+     .vid16_en   ( vid16_en  ),
+     .req_57Hz   ( req_57Hz  ),
+--- a/cores/s18/hdl/jts18_vdp.v
++++ b/cores/s18/hdl/jts18_vdp.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 29-4-2024 */
+@@ -12,6 +13,8 @@
+     input              VS,
+     input              LHBL,
+     input              LVBL,
++    input              LVBL_e, // LVBL, one line earlier
++    input              board_flip,
+     // Main CPU interface
+     input       [23:1] addr,
+     input       [15:0] din,
+@@ -36,11 +39,38 @@
+     output reg  [ 7:0] st_dout
+ );
+ wire [24:0] raw_vdp_tuple;
+-reg  [24:0] vdp_tuple_d0=0, vdp_tuple_d1=0;
++reg  [24:0] vdp_tuple_d0=0, vdp_tuple_d1=0, vdp_tuple_fl=0;
++wire [24:0] flipbuf;
+ 
+ // Align passive VDP output with the S16 mixer using two pixel-enable stages.
+ // Keep transparency and RGB together through both stages.
+-assign {ys_n,red,green,blue}=vdp_tuple_d1;
++assign {ys_n,red,green,blue}=board_flip ? vdp_tuple_fl : vdp_tuple_d1;
++
++// Board flip, additional functionality over the original hardware:
++// the VDP has no flip input, so the board flip line only turns the S16 layers.
++// The VDP draws its lines in reverse order and one line ahead. This buffer
++// holds one line and reads it backwards
++localparam [8:0] HFIRST = 9'd33,               // hcnt at the first visible pixel
++                 HREV   = (HFIRST<<1)+9'd318;
++reg  [8:0] hcnt=0;
++reg        hs_l=0;
++
++always @(posedge clk48) if(pxl_48cen) begin
++    hs_l <= HS;
++    hcnt <= hs_l && !HS ? 9'd1 : hcnt+9'd1;
++    vdp_tuple_fl <= flipbuf; // same clock phase as vdp_tuple_d1
++end
++
++jtframe_linebuf #(.DW(25),.AW(9)) u_flipbuf(
++    .clk    ( clk48         ),
++    .LHBL   ( HS            ), // swaps at the end of HS
++    .wr_addr( hcnt          ),
++    .wr_data( vdp_tuple_d1  ),
++    .we     ( pxl_48cen     ),
++    .rd_addr( HREV-hcnt     ),
++    .rd_data( flipbuf       ),
++    .rd_gated(              )
++);
+ 
+ always @(posedge clk48) begin
+     if(rst) begin
+@@ -121,7 +151,8 @@
+     .HS         ( HS        ),
+     .VS         ( VS        ),
+     .LHBL       ( LHBL      ),
+-    .LVBL       ( LVBL      ),
++    .LVBL       ( board_flip ? LVBL_e : LVBL ),
++    .vflip      ( board_flip ),
+     .reg_m5     ( reg_m5    ), // high when the VDP accepts the external pixel clock
+     // M68000
+     .CA_i       ( addr      ),
+--- a/cores/s18/hdl/jts18_video.v
++++ b/cores/s18/hdl/jts18_video.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 29-4-2024 */
+@@ -15,6 +16,7 @@
+ 
+     // video configuration
+     input              flip,
++    input              board_flip,
+     inout              ext_flip,
+     input              vdp_en,
+     input              vid16_en,
+@@ -117,6 +119,11 @@
+ always @(posedge clk48)
+    if (bank_cs) tilebanks[addr[4:1]] <= game_id[PCB_7525] ? (din[7] ? {3'd0, din[4:0]} + 8'h20 : {3'd0, din[4:0]}) : din[7:0];
+ wire [7:0] st_show;
++reg        lvbl_e; // scr_lvbl, one line earlier
++
++always @(posedge clk48) if( pxl_48cen && hdump==9'h1ff )
++    lvbl_e <= vrender==(is_57Hz ? 9'h105 : 9'h103) || vrender<9'd223;
++
+ assign st_dout = st_show;//{3'd0, vdp_en, 3'd0,vdp_on};
+ assign scr1_sel = scr1_bank[2];
+ assign scr2_sel = scr2_bank[2];
+@@ -141,6 +148,7 @@
+     .req_57Hz   ( req_57Hz  ),
+     .is_57Hz    ( is_57Hz   ),
+     .flip       ( flip      ),
++    .board_flip ( board_flip),
+     .gray_n     ( gray_n    ),
+ 
+     .pal_addr   ( pal_addr  ),
+@@ -234,6 +242,8 @@
+     .VS         ( scr_vs    ),
+     .LHBL       ( scr_lhbl  ),
+     .LVBL       ( scr_lvbl  ),
++    .LVBL_e     ( lvbl_e    ),
++    .board_flip ( board_flip),
+     // Main CPU interface
+     .addr       ( addr      ),
+     .din        ( din       ),
+--- a/cores/s18/hdl/jts18_video16.v
++++ b/cores/s18/hdl/jts18_video16.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 29-4-2024 */
+@@ -31,6 +32,7 @@
+ 
+     // Other configuration
+     input              flip,
++    input              board_flip,
+ 
+     // SDRAM interface
+     input              char_ok,
+@@ -99,7 +101,9 @@
+ assign bpal  = { pal_dout[11:8], pal_dout[14] };
+ assign obj_prio = obj_pxl[11:10];
+ 
+-jts16_tilemap #(.MODEL(MODEL),.HS_END(9'hA0),.DUAL_RATE(DUAL_RATE),
++jts16_tilemap #(.MODEL(MODEL),.HS_END(9'hA0),
++    .SCR_FLIP(9'hc1),.CHAR_FLIP_DLY(2), // centers the flipped image
++    .DUAL_RATE(DUAL_RATE),
+     .SCR2_DLY(10'd9),.SCR1_DLY(10'd9),
+     .ROWSCR1_DLY(ROWSCR_DLY),.ROWSCR2_DLY(ROWSCR_DLY)
+     ) u_tilemap(
+@@ -118,6 +122,7 @@
+ 
+     // Other configuration
+     .flip       ( flip      ),
++    .board_flip ( 1'b0      ),
+     .ext_flip   (           ),
+     .colscr_en  ( 1'b0      ),
+     .rowscr_en  ( 1'b0      ),
+@@ -173,7 +178,7 @@
+     .s2_pri     ( s2_pri    )
+ );
+ 
+-jts16_obj #(.MODEL(MODEL), .PXL_DLY(9'd17)) u_obj(
++jts16_obj #(.MODEL(MODEL), .PXL_DLY(9'd17), .BFLIP_DLY(9'd2)) u_obj(
+     .rst       ( rst            ),
+     .clk       ( clk            ),
+     .pxl_cen   ( pxl_cen        ),
+@@ -196,6 +201,7 @@
+     .hstart    ( hstart         ),
+     .hsn       ( ~HS            ),
+     .flip      ( flipx          ),
++    .board_flip( board_flip     ),
+     .vrender   ( MODEL==1 ? vrender : vdump ), // using vdump here breaks WB3 title screen
+     .hdump     ( hdump          ),
+     .pxl       ( obj_pxl        ),
+--- a/cores/s18/hdl/ym7101.v
++++ b/cores/s18/hdl/ym7101.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-jts18_20261212b): board flip wired to OSD + added flip of the Mega Drive VDP layer
+ /*
+  * Copyright (C) 2023 nukeykt
+  *
+@@ -41,6 +42,7 @@
+ 	input VS,
+ 	input LHBL,
+ 	input LVBL,
++	input vflip, // renders the lines in reverse order. Not in the original chip
+ 	input [7:0] SD,
+ 	output SE1,
+ 	output SE0,
+@@ -3615,6 +3617,9 @@
+ 		.c_in(cnt105_cin_sel), .reset(1'h0), .load(cnt105_load_sel), .load_val(cnt105_load_value), .val(l105));
+ 	
+ 	assign w355 = w106 ? { l105, w446 } : { 1'h0, l105 };
++	// line number used for rendering. The CPU still reads the normal V counter
++	wire vrev = vflip & ~w106;
++	wire [9:0] vrend = vrev ? { 1'h0, 9'd223 - l105 } : w355;
+ 	
+ 	ym_cnt_bit_load #(.DATA_WIDTH(9)) cnt106(.MCLK(MCLK), .c1(hclk1), .c2(hclk2),
+ 		.c_in(cnt106_cin_sel), .reset(1'h0), .load(cnt106_load_sel), .load_val(cnt106_load_value), .val(l106));
+@@ -4283,7 +4288,7 @@
+ 	
+ 	assign w521 = w520 ? l185 : w518;
+ 	
+-	assign w522 = w521 + { 2'h0, w355[8:0] };
++	assign w522 = w521 + { 2'h0, vrend[8:0] };
+ 	
+ 	ym_slatch #(.DATA_WIDTH(2)) sl_hsz(.MCLK(MCLK), .en(w224), .inp(reg_data_l2[1:0]), .val(reg_hsz));
+ 	
+@@ -4338,7 +4343,7 @@
+ 	
+ 	ym_slatch #(.DATA_WIDTH(7)) sl_hs(.MCLK(MCLK), .en(w233), .inp(reg_data_l2[6:0]), .val(reg_hs));
+ 	
+-	assign w537 = w106 ? w355[8:1] : w355[7:0];
++	assign w537 = w106 ? vrend[8:1] : vrend[7:0];
+ 	
+ 	assign w538 = w546 ^ ~l187;
+ 	
+@@ -4490,7 +4495,7 @@
+ 	
+ 	assign w575 = ~w541 & reg_m5 & l106[3];
+ 	
+-	assign w576 = l217 ? w355[3:0] : w522[3:0];
++	assign w576 = l217 ? vrend[3:0] : w522[3:0];
+ 	
+ 	assign w577 = w583 ? ~w576 : w576;
+ 	
+@@ -4984,7 +4989,8 @@
+ 	
+ 	assign w652 = hclk2 & clk2 & l333;
+ 	
+-	assign w653 = w355 + { 1'h0, w106, w654, 5'h0, w106, w654 };
++	// sprites are prepared one line ahead: +1, or -1 in reverse order
++	assign w653 = vrend + (vrev & w654 ? 10'h7f : { 1'h0, w106, w654, 5'h0, w106, w654 });
+ 	
+ 	assign w654 = ~w106 & reg_m5;
+ 	

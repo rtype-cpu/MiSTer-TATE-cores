@@ -1,0 +1,839 @@
+--- a/Arcade-FixEight.sv
++++ b/Arcade-FixEight.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-FixEight_20261212): EEPROM
+ //============================================================================
+ //  JTFRAME by Jose Tejada Gomez. Twitter: @topapate
+ //
+@@ -255,7 +256,8 @@
+ wire [32:0] timestamp_full;
+ wire [31:0] timestamp = timestamp_full[31:0];
+ 
+-wire        rst_req   = sys_rst | status[0] | buttons[1];
++wire        ee_reset_req;
++wire        rst_req   = sys_rst | status[0] | buttons[1] | ee_reset_req;
+ wire signed [15:0] snd_left, snd_right;
+ wire [ 5:0] snd_en, snd_vu;
+ wire [ 7:0] snd_vol;
+@@ -280,6 +282,7 @@
+ 
+ // ROM download
+ wire          ioctl_rom, ioctl_cart, dwnld_busy;
++wire          rfsh_hold;   // H3
+ 
+ // Let Main recalculate video/subcarrier/aspect parameters once FixEight video
+ // timing is stable after ROM load, and again when video OSD settings change.
+@@ -972,6 +975,7 @@
+     .ioctl_cart     ( ioctl_cart      ),
+     .ioctl_ram      ( ioctl_ram       ),
+     .dwnld_busy     ( dwnld_busy      ),
++    .rfsh_hold      ( rfsh_hold       ),
+ 
+     .clk_sys        ( clk_sys         ),
+     .clk_rom        ( clk_rom         ),
+--- a/releases/FixEight.mra
++++ b/releases/FixEight.mra
+@@ -44,5 +44,5 @@
+             00 10 04 0a 00 01 53 53
+         </part>
+     </rom>
+-    <nvram index="2" size="272"/>
++    <nvram index="2" size="412"/>
+ </misterromdescription>
+--- a/releases/alternatives/FixEight (Europe, Taito license).mra
++++ b/releases/alternatives/FixEight (Europe, Taito license).mra
+@@ -44,5 +44,5 @@
+             00 10 04 0a 00 01 53 53
+         </part>
+     </rom>
+-    <nvram index="2" size="272"/>
++    <nvram index="2" size="412"/>
+ </misterromdescription>
+--- a/releases/alternatives/FixEight (Hong Kong).mra
++++ b/releases/alternatives/FixEight (Hong Kong).mra
+@@ -44,5 +44,5 @@
+             00 10 04 0a 00 01 53 53
+         </part>
+     </rom>
+-    <nvram index="2" size="272"/>
++    <nvram index="2" size="412"/>
+ </misterromdescription>
+--- a/releases/alternatives/FixEight (Hong Kong, Taito license).mra
++++ b/releases/alternatives/FixEight (Hong Kong, Taito license).mra
+@@ -44,5 +44,5 @@
+             00 10 04 0a 00 01 53 53
+         </part>
+     </rom>
+-    <nvram index="2" size="272"/>
++    <nvram index="2" size="412"/>
+ </misterromdescription>
+--- a/releases/alternatives/FixEight (Korea).mra
++++ b/releases/alternatives/FixEight (Korea).mra
+@@ -44,5 +44,5 @@
+             00 10 04 0a 00 01 53 53
+         </part>
+     </rom>
+-    <nvram index="2" size="272"/>
++    <nvram index="2" size="412"/>
+ </misterromdescription>
+--- a/releases/alternatives/FixEight (Korea, Taito license).mra
++++ b/releases/alternatives/FixEight (Korea, Taito license).mra
+@@ -44,5 +44,5 @@
+             00 10 04 0a 00 01 53 53
+         </part>
+     </rom>
+-    <nvram index="2" size="272"/>
++    <nvram index="2" size="412"/>
+ </misterromdescription>
+--- a/releases/alternatives/FixEight (Southeast Asia).mra
++++ b/releases/alternatives/FixEight (Southeast Asia).mra
+@@ -44,5 +44,5 @@
+             00 10 04 0a 00 01 53 53
+         </part>
+     </rom>
+-    <nvram index="2" size="272"/>
++    <nvram index="2" size="412"/>
+ </misterromdescription>
+--- a/releases/alternatives/FixEight (Southeast Asia, Taito license).mra
++++ b/releases/alternatives/FixEight (Southeast Asia, Taito license).mra
+@@ -44,5 +44,5 @@
+             00 10 04 0a 00 01 53 53
+         </part>
+     </rom>
+-    <nvram index="2" size="272"/>
++    <nvram index="2" size="412"/>
+ </misterromdescription>
+--- a/releases/alternatives/FixEight (Taiwan).mra
++++ b/releases/alternatives/FixEight (Taiwan).mra
+@@ -44,5 +44,5 @@
+             00 10 04 0a 00 01 53 53
+         </part>
+     </rom>
+-    <nvram index="2" size="272"/>
++    <nvram index="2" size="412"/>
+ </misterromdescription>
+--- a/releases/alternatives/FixEight (Taiwan, Taito license).mra
++++ b/releases/alternatives/FixEight (Taiwan, Taito license).mra
+@@ -44,5 +44,5 @@
+             00 10 04 0a 00 01 53 53
+         </part>
+     </rom>
+-    <nvram index="2" size="272"/>
++    <nvram index="2" size="412"/>
+ </misterromdescription>
+--- a/releases/alternatives/FixEight (USA).mra
++++ b/releases/alternatives/FixEight (USA).mra
+@@ -44,5 +44,5 @@
+             00 10 04 0a 00 01 53 53
+         </part>
+     </rom>
+-    <nvram index="2" size="272"/>
++    <nvram index="2" size="412"/>
+ </misterromdescription>
+--- a/releases/alternatives/FixEight (USA, Taito license).mra
++++ b/releases/alternatives/FixEight (USA, Taito license).mra
+@@ -44,5 +44,5 @@
+             00 10 04 0a 00 01 53 53
+         </part>
+     </rom>
+-    <nvram index="2" size="272"/>
++    <nvram index="2" size="412"/>
+ </misterromdescription>
+--- a/releases/alternatives/FixEight - Jigoku no Eiyuu Densetsu (Japan).mra
++++ b/releases/alternatives/FixEight - Jigoku no Eiyuu Densetsu (Japan).mra
+@@ -44,5 +44,5 @@
+             00 10 04 0a 00 01 53 53
+         </part>
+     </rom>
+-    <nvram index="2" size="272"/>
++    <nvram index="2" size="412"/>
+ </misterromdescription>
+--- a/releases/alternatives/FixEight - Jigoku no Eiyuu Densetsu (Japan, Taito license).mra
++++ b/releases/alternatives/FixEight - Jigoku no Eiyuu Densetsu (Japan, Taito license).mra
+@@ -44,5 +44,5 @@
+             00 10 04 0a 00 01 53 53
+         </part>
+     </rom>
+-    <nvram index="2" size="272"/>
++    <nvram index="2" size="412"/>
+ </misterromdescription>
+--- a/rtl/fixeight/fixeight.qip
++++ b/rtl/fixeight/fixeight.qip
+@@ -29,6 +29,7 @@
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/fixeight/fixeight_rom_loader.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/fixeight/fixeight_rom_fabric.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/fixeight/fixeight_eeprom.sv
++set_global_assignment -name SYSTEMVERILOG_FILE rtl/fixeight/fixeight_eeprom_nvram.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/modules/v25_compact/batsugun_z8086_alu.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/fixeight/fixeight_z8086.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/fixeight/fixeight_v25_cpu.sv
+--- a/rtl/fixeight/fixeight_clock_enables.sv
++++ b/rtl/fixeight/fixeight_clock_enables.sv
+@@ -1,7 +1,9 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-FixEight_20261212): EEPROM
+ // Exact TP-026 enables from the core's authoritative 94.5 MHz system clock.
+ module fixeight_clock_enables (
+     input  logic clk,
+     input  logic reset,
++    input  logic phase_reset,   // H1: game reset; restarts all but the pixel divider
+     input  logic audio_hold,
+     output logic ce_vdp_27m,
+     output logic ce_cpu_16m,
+@@ -38,6 +40,17 @@
+         div14 <= 4'd0;
+         div28 <= 5'd0;
+         phase1 <= 8'd0;
++    end else if (phase_reset) begin
++        phase27 <= 3'd0;
++        phase16 <= 8'd0;
++        div28 <= 5'd0;
++        phase1 <= 8'd0;
++        if (div14 == 4'd13) begin
++            div14 <= 4'd0;
++            ce_pixel_6m75 <= 1'b1;
++        end else begin
++            div14 <= div14 + 4'd1;
++        end
+     end else begin
+         if (phase27_sum >= 4'd7) begin
+             phase27 <= phase27_sum[2:0] - 3'd7;
+--- a/rtl/fixeight/fixeight_core.sv
++++ b/rtl/fixeight/fixeight_core.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-FixEight_20261212): EEPROM
+ // TP-026 functional composition in one 94.5 MHz clock domain.
+ // MiSTer shell, loader, SDRAM arbitration, and state stream transport remain
+ // outside this board core.
+@@ -57,6 +58,8 @@
+     input  logic         eeprom_seed_we,
+     input  logic [5:0]   eeprom_seed_addr,
+     input  logic [15:0]  eeprom_seed_data,
++    input  logic [5:0]   eeprom_nv_addr,
++    output logic [15:0]  eeprom_nv_q,
+ 
+     input  logic         state_hold,
+     input  logic         sound_state_hold,
+@@ -149,6 +152,7 @@
+     // enable divider alive during game reset so that handshake cannot
+     // deadlock; only the independent cold reset may stop it.
+     .reset(clock_reset),
++    .phase_reset(reset),
+     .audio_hold(sound_pause_freeze),
+     .ce_vdp_27m(ce_vdp),
+     .ce_cpu_16m(ce_cpu),
+@@ -545,6 +549,8 @@
+     .eeprom_state_addr(7'd0),
+     .eeprom_state_wdata(16'd0),
+     .eeprom_state_rdata(),
++    .eeprom_nv_addr,
++    .eeprom_nv_q,
+     .oki_rom_addr,
+     .oki_rom_data,
+     .oki_rom_ok(oki_rom_ack),
+--- a/rtl/fixeight/fixeight_eeprom.sv
++++ b/rtl/fixeight/fixeight_eeprom.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-FixEight_20261212): EEPROM
+ // 93C46 in 64x16 organization with a sequential save-state aperture.
+ module fixeight_eeprom #(
+     parameter integer WRITE_BUSY_CYCLES = 4
+@@ -18,7 +19,11 @@
+     input  logic        state_we,
+     input  logic [6:0]  state_addr,
+     input  logic [15:0] state_wdata,
+-    output logic [15:0] state_rdata
++    output logic [15:0] state_rdata,
++
++    // Registered read port for NVRAM persistence (fixeight_eeprom_nvram).
++    input  logic [5:0]  nv_addr,
++    output logic [15:0] nv_q
+ );
+ 
+ localparam logic [2:0] MODE_IDLE    = 3'd0;
+@@ -93,6 +98,8 @@
+         endcase
+     end
+ end
++
++always_ff @(posedge clk) nv_q <= memory[nv_addr];
+ 
+ always_ff @(posedge clk) begin
+     if (reset) begin
+--- /dev/null
++++ b/rtl/fixeight/fixeight_eeprom_nvram.sv
+@@ -0,0 +1,235 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-FixEight_20261212): EEPROM
++// FixEight 93C46 persistence. TP-026 has no DIP switches: the operator
++// settings from the test menu CONFIGURATION page (including NORMAL/REVERSE
++// SCREEN) live in the 93C46, which keeps them across power cycles. This
++// module stores the EEPROM after the F8HS v1 high-score container in the
++// same NVRAM file, so bytes 0..271 keep their existing meaning:
++//   272..399 EEPROM words 0..63, big-endian
++//   400..403 "F8EE", 404..407 EEPROM seed CRC32, 408..411 ~CRC32 of 272..399
++// A saved EEPROM is used only with the same seed (set) it was saved from.
++// Once it is loaded the game is reset (like the OSD reset), so it boots with it.
++module fixeight_eeprom_nvram (
++    input  logic        clk,
++    input  logic        reset,
++    input  logic        identity_valid,
++    input  logic [31:0] seed_crc32,
++
++    input  logic        loader_seed_we,
++    input  logic [5:0]  loader_seed_addr,
++    input  logic [15:0] loader_seed_data,
++
++    input  logic        nvram_download,
++    input  logic        nvram_upload,
++    input  logic        ioctl_wr,
++    input  logic        ioctl_rd,
++    input  logic [26:0] ioctl_addr,
++    input  logic [7:0]  ioctl_data,
++    output logic [7:0]  nvram_q,
++    output logic        nvram_wait,
++
++    output logic [5:0]  live_addr,
++    input  logic [15:0] live_q,         // registered: memory[live_addr] one clock later
++    output logic        seed_we,
++    output logic [5:0]  seed_addr,
++    output logic [15:0] seed_data,
++
++    output logic        reset_req,
++    output logic        active,
++    output logic        dirty
++);
++
++localparam [8:0] BASE = 9'd272;
++localparam [8:0] SECTION_SIZE = 9'd140;
++localparam [8:0] FILE_END = 9'd412;
++
++typedef enum logic [2:0] {IDLE, APPLY, SNAP, SERVE, COMMIT} state_t;
++state_t state;
++
++logic [15:0] saved [0:63];   // last persisted EEPROM: seed, loaded or saved file
++logic [15:0] stage [0:63];   // incoming file or outgoing snapshot
++logic [7:0]  cursor;         // words (APPLY/COMMIT) or word*4+phase (SNAP)
++logic [5:0]  scan, scan_d;
++logic        scan_diff;
++logic        download_d, upload_d;
++logic [8:0]  dl_count;
++logic        dl_bad;
++logic [31:0] dl_crc, ul_crc;
++logic        ul_complete;
++logic        ul_started;
++
++function automatic [31:0] crc_byte(input [31:0] crc, input [7:0] value);
++    reg [31:0] c;
++    integer bitno;
++    begin
++        c = crc ^ {24'd0, value};
++        for (bitno = 0; bitno < 8; bitno = bitno + 1)
++            c = c[0] ? (c >> 1) ^ 32'hedb88320 : c >> 1;
++        crc_byte = c;
++    end
++endfunction
++
++function automatic [7:0] trailer_byte(input [3:0] index, input [31:0] crc);
++    case (index)
++        0: trailer_byte = "F";
++        1: trailer_byte = "8";
++        2: trailer_byte = "E";
++        3: trailer_byte = "E";
++        4: trailer_byte = seed_crc32[31:24];
++        5: trailer_byte = seed_crc32[23:16];
++        6: trailer_byte = seed_crc32[15:8];
++        7: trailer_byte = seed_crc32[7:0];
++        8: trailer_byte = ~crc[31:24];
++        9: trailer_byte = ~crc[23:16];
++        10: trailer_byte = ~crc[15:8];
++        default: trailer_byte = ~crc[7:0];
++    endcase
++endfunction
++
++wire in_section = ioctl_addr >= {18'd0, BASE} && ioctl_addr < {18'd0, FILE_END};
++wire [8:0] offset = ioctl_addr[8:0] - BASE;           // 0..139 inside the section
++wire [7:0] trailer_index = offset[7:0] - 8'd128;   // 0..11 for bytes 400..411
++wire [8:0] expected_offset = download_d ? dl_count : 9'd0;
++wire [31:0] incoming_crc = download_d ? dl_crc : 32'hffffffff;
++wire dl_byte = nvram_download && ioctl_wr && in_section;
++wire [15:0] stage_word = stage[offset[6:1]];
++
++assign live_addr = state == SNAP ? cursor[7:2] : scan;
++assign seed_we = loader_seed_we || state == APPLY;
++assign seed_addr = state == APPLY ? cursor[5:0] : loader_seed_addr;
++assign seed_data = state == APPLY ? stage[cursor[5:0]] : loader_seed_data;
++// Game reset request after a loaded EEPROM is written, so the V25 reads it
++// at boot. Main sends the NVRAM file just after the ROM, while the board is
++// still starting up, so wait about a second first. Not cleared by the reset
++// it causes, so the request lasts its full length.
++logic [27:0] reset_count = 28'd0;
++assign reset_req = reset_count != 28'd0 && reset_count < 28'd1024;
++always_ff @(posedge clk) begin
++    if (state == APPLY && cursor == 8'd63) reset_count <= 28'h7ffffff;
++    else if (reset_count != 28'd0) reset_count <= reset_count - 1'b1;
++end
++assign active = state != IDLE;
++assign nvram_wait = nvram_upload && state != SERVE;
++
++always_ff @(posedge clk) begin
++    nvram_q <= 8'd0;
++    if (in_section) begin
++        if (offset < 9'd128)
++            nvram_q <= offset[0] ? stage_word[7:0] : stage_word[15:8];
++        else
++            nvram_q <= trailer_byte(trailer_index[3:0], ul_crc);
++    end
++end
++
++always_ff @(posedge clk) begin
++    if (reset) begin
++        state <= IDLE;
++        cursor <= 0;
++        scan <= 0;
++        scan_diff <= 0;
++        dirty <= 0;
++        download_d <= 0;
++        upload_d <= 0;
++        dl_count <= 0;
++        dl_bad <= 0;
++        dl_crc <= 32'hffffffff;
++        ul_crc <= 32'hffffffff;
++        ul_complete <= 0;
++        ul_started <= 0;
++        if (loader_seed_we) saved[loader_seed_addr] <= loader_seed_data;
++    end else begin
++        download_d <= nvram_download;
++        upload_d <= nvram_upload;
++        if (!nvram_upload) ul_started <= 0;
++        scan_d <= scan;
++
++        // The ROM loader's factory seed is the starting persisted copy.
++        if (loader_seed_we) saved[loader_seed_addr] <= loader_seed_data;
++
++        // Dirty when the live EEPROM differs from the persisted copy.
++        if (state == IDLE) begin
++            scan <= scan + 1'b1;
++            if (scan_d == 6'd63) begin
++                dirty <= scan_diff || live_q != saved[scan_d];
++                scan_diff <= 0;
++            end else if (live_q != saved[scan_d]) begin
++                scan_diff <= 1;
++            end
++        end
++
++        // Download: bytes arrive once, in order.
++        if (nvram_download && !download_d) begin
++            dl_count <= 0;
++            dl_bad <= 0;
++            dl_crc <= 32'hffffffff;
++        end
++        if (dl_byte) begin
++            if (offset != expected_offset) dl_bad <= 1;
++            dl_count <= expected_offset + 1'b1;
++            if (offset < 9'd128) begin
++                dl_crc <= crc_byte(incoming_crc, ioctl_data);
++                if (offset[0]) stage[offset[6:1]][7:0] <= ioctl_data;
++                else stage[offset[6:1]][15:8] <= ioctl_data;
++            end else if (ioctl_data != trailer_byte(trailer_index[3:0], incoming_crc)) begin
++                dl_bad <= 1;
++            end
++        end
++
++        case (state)
++            IDLE: begin
++                cursor <= 0;
++                if (!nvram_download && download_d && dl_count == SECTION_SIZE &&
++                    !dl_bad && identity_valid) begin
++                    state <= APPLY;
++                end else if (nvram_upload && !ul_started) begin
++                    ul_crc <= 32'hffffffff;
++                    ul_complete <= 0;
++                    ul_started <= 1;
++                    state <= SNAP;
++                end
++            end
++            APPLY: begin
++                // stage -> EEPROM (through the seed port) and persisted copy
++                saved[cursor[5:0]] <= stage[cursor[5:0]];
++                if (cursor == 8'd63) begin
++                    state <= IDLE;
++                    dirty <= 0;
++                    scan_diff <= 0;
++                end
++                cursor <= cursor + 1'b1;
++            end
++            SNAP: begin
++                // live EEPROM -> stage. Phase 0 addresses the word, live_q
++                // holds it in phases 1 and 2, one CRC byte per phase.
++                if (!nvram_upload) state <= IDLE;
++                else begin
++                    if (cursor[1:0] == 2'd1) begin
++                        stage[cursor[7:2]] <= live_q;
++                        ul_crc <= crc_byte(ul_crc, live_q[15:8]);
++                    end
++                    if (cursor[1:0] == 2'd2) ul_crc <= crc_byte(ul_crc, live_q[7:0]);
++                    if (cursor == 8'd255) state <= SERVE;
++                    cursor <= cursor + 1'b1;
++                end
++            end
++            SERVE: begin
++                // hps_io shows the address one past the byte just read
++                if (ioctl_rd && ioctl_addr == {18'd0, FILE_END}) ul_complete <= 1;
++                if (!nvram_upload) begin
++                    cursor <= 0;
++                    state <= ul_complete ? COMMIT : IDLE;
++                end
++            end
++            COMMIT: begin
++                saved[cursor[5:0]] <= stage[cursor[5:0]];
++                if (cursor == 8'd63) begin
++                    state <= IDLE;
++                    scan_diff <= 0;
++                end
++                cursor <= cursor + 1'b1;
++            end
++            default: state <= IDLE;
++        endcase
++    end
++end
++
++endmodule
+--- a/rtl/fixeight/fixeight_game.sv
++++ b/rtl/fixeight/fixeight_game.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-FixEight_20261212): EEPROM
+ // Framework-facing TP-026 game wrapper. The MiSTer root shell owns HPS I/O,
+ // video post-processing, SDRAM control, and save-state DDR transport.
+ module fixeight_game #(
+@@ -48,6 +49,7 @@
+     output logic [7:0]        ioctl_din,
+     input  logic              ioctl_rom,
+     output logic              dwnld_busy,
++    output logic              rfsh_hold,      // H3: holds the SDRAM refresh timer at zero
+     input  logic [15:0]       data_read,
+ 
+     input  logic              hs_config_download,
+@@ -62,6 +64,7 @@
+     output logic              hs_dirty,
+     output logic              hs_ready,
+     output logic              hs_active,
++    output logic              ee_reset_req,
+ 
+     output logic [AW-1:0]     ba0_addr,
+     output logic [AW-1:0]     ba1_addr,
+@@ -133,6 +136,7 @@
+ );
+ 
+ logic image_valid;
++logic loader_busy;
+ logic loader_accepted;
+ logic loader_range_error;
+ logic loader_overflow_error;
+@@ -140,9 +144,14 @@
+ logic loader_length_error;
+ logic [26:0] loader_last_addr;
+ logic [26:0] loader_byte_count;
++logic loader_seed_we;
++logic [5:0] loader_seed_addr;
++logic [15:0] loader_seed_data;
+ logic eeprom_seed_we;
+ logic [5:0] eeprom_seed_addr;
+ logic [15:0] eeprom_seed_data;
++logic [5:0] eeprom_nv_addr;
++logic [15:0] eeprom_nv_q;
+ logic image_identity_valid;
+ logic [3:0] image_set_id;
+ logic [31:0] image_eeprom_crc32;
+@@ -156,7 +165,7 @@
+     .ioctl_addr,
+     .ioctl_dout,
+     .ioctl_wr,
+-    .dwnld_busy,
++    .dwnld_busy(loader_busy),
+     .image_valid,
+     .image_identity_valid,
+     .image_set_id,
+@@ -171,9 +180,9 @@
+     .prog_we,
+     .prog_rdy,
+     .prog_ack,
+-    .eeprom_seed_we,
+-    .eeprom_seed_addr,
+-    .eeprom_seed_data,
++    .eeprom_seed_we(loader_seed_we),
++    .eeprom_seed_addr(loader_seed_addr),
++    .eeprom_seed_data(loader_seed_data),
+     .accepted(loader_accepted),
+     .range_error(loader_range_error),
+     .overflow_error(loader_overflow_error),
+@@ -183,17 +192,75 @@
+     .byte_count(loader_byte_count)
+ );
+ 
++// The 93C46 keeps the operator settings (test-menu CONFIGURATION) across
++// power cycles, so they are stored after the high scores in the NVRAM file.
++logic [7:0] core_hs_nvram_q, ee_nvram_q;
++logic core_hs_nvram_wait, ee_nvram_wait;
++logic core_hs_dirty, ee_dirty;
++logic core_hs_active, ee_active;
++
++fixeight_eeprom_nvram u_eeprom_nvram (
++    .clk,
++    .reset(cold_rst),
++    .identity_valid(image_identity_valid),
++    .seed_crc32(image_eeprom_crc32),
++    .loader_seed_we,
++    .loader_seed_addr,
++    .loader_seed_data,
++    .nvram_download(hs_nvram_download),
++    .nvram_upload(hs_nvram_upload),
++    .ioctl_wr(hs_ioctl_wr),
++    .ioctl_rd(hs_ioctl_rd),
++    .ioctl_addr(hs_ioctl_addr),
++    .ioctl_data(hs_ioctl_data),
++    .nvram_q(ee_nvram_q),
++    .nvram_wait(ee_nvram_wait),
++    .live_addr(eeprom_nv_addr),
++    .live_q(eeprom_nv_q),
++    .seed_we(eeprom_seed_we),
++    .seed_addr(eeprom_seed_addr),
++    .seed_data(eeprom_seed_data),
++    .reset_req(ee_reset_req),
++    .active(ee_active),
++    .dirty(ee_dirty)
++);
++
++assign hs_nvram_q = hs_ioctl_addr >= 27'd272 ? ee_nvram_q : core_hs_nvram_q;
++assign hs_nvram_wait = core_hs_nvram_wait || ee_nvram_wait;
++assign hs_dirty = core_hs_dirty || ee_dirty;
++assign hs_active = core_hs_active || ee_active;
++
+ // JTFrame changes game reset on the opposite master-clock edge. Collapse that
+ // external, high-fanout reset into one local async-assert/sync-release chain
+ // before it reaches the board. Download and image-valid are synchronous here,
+ // so delaying their assertion by at most one edge is harmless while giving
+ // every board register a full-cycle reset path.
++logic [3:0] pixel2_div;
++// H3: stretch download-busy by 2^26 clocks (0.71 s) and end it on pixel phase 13.
++logic [25:0] h3_hold;
++logic h3_busy;
++always_ff @(posedge clk) begin
++    if (cold_rst) begin
++        h3_hold <= 26'd0;
++        h3_busy <= 1'b0;
++    end else if (loader_busy || ee_reset_req) begin
++        h3_hold <= {26{1'b1}};
++        h3_busy <= 1'b1;
++    end else if (h3_hold != 26'd0)
++        h3_hold <= h3_hold - 26'd1;
++    else if (pixel2_div == 4'd13)
++        h3_busy <= 1'b0;
++end
++assign dwnld_busy = loader_busy || h3_busy;
++assign rfsh_hold = h3_busy && !loader_busy && (h3_hold < 26'd4096);
+ logic [1:0] board_reset_pipe;
+ always_ff @(posedge clk or posedge rst) begin
+     if (rst)
+         board_reset_pipe <= 2'b11;
+     else if (dwnld_busy || !image_valid)
+         board_reset_pipe <= 2'b11;
++    else if (board_reset_pipe == 2'b11 && pixel2_div != 4'd13)
++        board_reset_pipe <= 2'b11;   // H1: start the release on a fixed pixel phase
+     else
+         board_reset_pipe <= {board_reset_pipe[0], 1'b0};
+ end
+@@ -468,7 +535,8 @@
+     .hs_seed_crc32(image_eeprom_crc32),
+     .hs_config_download, .hs_nvram_download, .hs_nvram_upload,
+     .hs_ioctl_wr, .hs_ioctl_rd, .hs_ioctl_addr, .hs_ioctl_data,
+-    .hs_nvram_q, .hs_nvram_wait, .hs_dirty, .hs_ready, .hs_active,
++    .hs_nvram_q(core_hs_nvram_q), .hs_nvram_wait(core_hs_nvram_wait),
++    .hs_dirty(core_hs_dirty), .hs_ready, .hs_active(core_hs_active),
+     .hs_ss_active(ss_active || ss_busy || start_save || start_restore),
+     .hs_restore_ready_known(restore_hs_ready_known),
+     .hs_restore_ready(restore_hs_ready),
+@@ -501,6 +569,8 @@
+     .eeprom_seed_we,
+     .eeprom_seed_addr,
+     .eeprom_seed_data,
++    .eeprom_nv_addr,
++    .eeprom_nv_q,
+     .state_hold,
+     .sound_state_hold,
+     .state_irq7,
+@@ -583,7 +653,6 @@
+ assign LHBL = !hblank;
+ assign LVBL = !vblank;
+ 
+-logic [3:0] pixel2_div;
+ always_ff @(posedge clk) begin
+     // Keep both /14 pixel phases aligned and running while JTFrame holds
+     // game reset. The reset sequencer itself advances on pxl_cen.
+--- a/rtl/fixeight/fixeight_game_instance.vh
++++ b/rtl/fixeight/fixeight_game_instance.vh
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-FixEight_20261212): EEPROM
+ /*  This file is part of JTFRAME.
+     JTFRAME program is free software: you can redistribute it and/or modify
+     it under the terms of the GNU General Public License as published by
+@@ -111,6 +112,7 @@
+     // ROM load
+     .ioctl_rom   ( ioctl_rom      ),
+     .dwnld_busy  ( dwnld_busy     ),
++    .rfsh_hold   ( rfsh_hold      ),
+     .data_read   ( sdram_dout     ),
+ 
+     // Main's MRA high-score transport bypasses the ROM/framework byte stream.
+@@ -126,6 +128,7 @@
+     .hs_dirty           ( hs_dirty     ),
+     .hs_ready           ( hs_ready     ),
+     .hs_active          ( hs_active    ),
++    .ee_reset_req       ( ee_reset_req ),
+ 
+     `ifdef JTFRAME_LF_BUFFER
+     // line-frame buffer
+--- a/rtl/fixeight/fixeight_highscore.sv
++++ b/rtl/fixeight/fixeight_highscore.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-FixEight_20261212): EEPROM
+ // FixEight high-score RAM persistence. The descriptor/ranges are from the
+ // official FixEight entries in MAME 0.288 plugins/hiscore/hiscore.dat.
+ // The HPS transport/idle-bus ownership follows the local Toaplan donor cores;
+@@ -7,6 +8,7 @@
+ //   0..134 payload, 135..255 zero, 256..259 "F8HS", 260 version,
+ //   261 set ID, 262 zero, 263 length, 264..267 EEPROM seed CRC32,
+ //   268..271 payload CRC32 (both CRCs big-endian).
++// Bytes from 272 on belong to fixeight_eeprom_nvram and are ignored here.
+ // A two-bank synchronous RAM preserves the last complete valid file while
+ // incoming files and outgoing snapshots are staged in the other bank.
+ module fixeight_highscore #(
+@@ -365,7 +367,7 @@
+             download_set <= set_id;
+             download_seed <= seed_crc32;
+         end
+-        if (download_byte) begin
++        if (download_byte && ioctl_addr < {18'd0, FILE_SIZE}) begin
+             if (ioctl_addr != {18'd0, expected_download} || expected_download >= FILE_SIZE)
+                 download_bad <= 1;
+             if (expected_download < FILE_SIZE) download_count <= expected_download + 1'b1;
+@@ -401,7 +403,7 @@
+                 state <= IDLE;
+             end else upload_timer <= upload_timer + 1'b1;
+         end
+-        if (nvram_upload && ioctl_rd && !nvram_wait) begin
++        if (nvram_upload && ioctl_rd && !nvram_wait && upload_count < FILE_SIZE) begin
+             // hps_io captures ioctl_din and increments the address together;
+             // its registered ioctl_rd reports the byte just consumed, so the
+             // visible address here is one past that byte (unlike downloads).
+--- a/rtl/fixeight/fixeight_sound.sv
++++ b/rtl/fixeight/fixeight_sound.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-FixEight_20261212): EEPROM
+ // SPDX-License-Identifier: BSD-3-Clause
+ // TP-026 V25, serial EEPROM, YM2151, MSM6295, and mono-mix subsystem.
+ 
+@@ -30,6 +31,8 @@
+     input  logic [6:0]         eeprom_state_addr,
+     input  logic [15:0]        eeprom_state_wdata,
+     output logic [15:0]        eeprom_state_rdata,
++    input  logic [5:0]         eeprom_nv_addr,
++    output logic [15:0]        eeprom_nv_q,
+ 
+     output logic [17:0]        oki_rom_addr,
+     input  logic [7:0]         oki_rom_data,
+@@ -248,7 +251,9 @@
+     .state_we(eeprom_write),
+     .state_addr(eeprom_addr),
+     .state_wdata(eeprom_wdata),
+-    .state_rdata(eeprom_rdata)
++    .state_rdata(eeprom_rdata),
++    .nv_addr(eeprom_nv_addr),
++    .nv_q(eeprom_nv_q)
+ );
+ assign eeprom_state_rdata = eeprom_rdata;
+ 
+--- a/rtl/fixeight/fixeight_text.sv
++++ b/rtl/fixeight/fixeight_text.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-FixEight_20261212): EEPROM
+ // SPDX-License-Identifier: BSD-3-Clause
+ // TP-026 dynamic 8x8 text layer with MAME 0.288 line select/scroll semantics.
+ 
+@@ -159,7 +160,7 @@
+ wire [8:0] source_x_normal =
+     build_x + line_scroll_latched[8:0] + 9'd43;
+ wire [8:0] source_x_flipped =
+-    9'd319 + line_scroll_latched[8:0] - build_x;
++    9'd469 + line_scroll_latched[8:0] - build_x; // 469 = -43: the game writes 0x16a here and 0x1d5 unflipped
+ wire [8:0] source_x =
+     text_normal_x ? source_x_normal : source_x_flipped;
+ // MAME programs per-destination-line scrolly as lineselect[y] - y.
+--- a/rtl/modules/jtframe/hdl/jtframe_board.v
++++ b/rtl/modules/jtframe/hdl/jtframe_board.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-FixEight_20261212): EEPROM
+ /*  This file is part of JTFRAME.
+     JTFRAME program is free software: you can redistribute it and/or modify
+     it under the terms of the GNU General Public License as published by
+@@ -82,6 +83,7 @@
+     output              prog_ack,
+     input               ioctl_cart,
+     input               dwnld_busy,
++    input               rfsh_hold,   // H3
+     input               ioctl_ram,
+     // SDRAM interface
+     inout    [15:0]     SDRAM_DQ,       // SDRAM Data bus 16 Bits
+@@ -800,6 +802,7 @@
+     .clk        ( clk_rom       ),
+     .init       ( sdram_init    ),
+     .prog_en    ( prog_en       ),
++    .rfsh_hold  ( rfsh_hold     ),
+ 
+     .ba0_addr   ( bax_addr      ),
+     .ba1_addr   ( ba1_addr      ),
+--- a/rtl/modules/jtframe/hdl/jtframe_board_sdram.v
++++ b/rtl/modules/jtframe/hdl/jtframe_board_sdram.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-FixEight_20261212): EEPROM
+ /*  This file is part of JTFRAME.
+     JTFRAME program is free software: you can redistribute it and/or modify
+     it under the terms of the GNU General Public License as published by
+@@ -43,6 +44,7 @@
+     input                   clk,
+     output                  init,
+     input                   prog_en,
++    input                   rfsh_hold,   // H3
+ 
+     input      [SDRAMW-1:0] ba0_addr,
+     input      [SDRAMW-1:0] ba1_addr,
+@@ -157,16 +159,21 @@
+     HF = 0;
+ `endif
+ 
+-wire rfsh, nc_rfsh;
+-
+-// Automatic JTFRAME macros set a 64us refresh period
+-jtframe_frac_cen #(.WC(`JTFRAME_RFSH_WC)) u_rfsh(
+-    .clk    ( clk               ),
+-    .n      ( `JTFRAME_RFSH_N   ),
+-    .m      ( `JTFRAME_RFSH_M   ),
+-    .cen    ( {nc_rfsh, rfsh }  ),
+-    .cenb   (                   )
+-);
++// H3: one refresh trigger every 1536 clocks (as upstream), held at zero by rfsh_hold
++reg        rfsh = 0;
++reg [10:0] rfsh_cnt = 0;
++always @(posedge clk) begin
++    if( rfsh_hold ) begin
++        rfsh_cnt <= 11'd0;
++        rfsh     <= 1'b0;
++    end else if( rfsh_cnt == 11'd1535 ) begin
++        rfsh_cnt <= 11'd0;
++        rfsh     <= 1'b1;
++    end else begin
++        rfsh_cnt <= rfsh_cnt + 11'd1;
++        rfsh     <= 1'b0;
++    end
++end
+ 
+ `ifdef JTFRAME_SDRAM_CACHE
+     assign ba_ack    = 4'd0;

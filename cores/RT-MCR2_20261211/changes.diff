@@ -1,0 +1,139 @@
+--- a/Arcade-MCR2.sv
++++ b/Arcade-MCR2.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-MCR2_20261211): board cocktail flip latch wired to video, XOR OSD Flip Screen
+ //============================================================================
+ //  Arcade: MCR2
+ //
+@@ -193,7 +194,7 @@
+ 
+ `include "build_id.v" 
+ localparam CONF_STR = {
+-	"A.MCR2;;",
++	"A.CCWFlipMCR2;;",
+ 	"H0OGH,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+ 	"H1H0O2,Orientation,Vert,Horz;",
+ 	"O35,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+@@ -505,7 +506,8 @@
+ 	.dl_data(ioctl_dout),
+ 	.dl_nvram_wr(ioctl_wr & (ioctl_index=='d4)), 
+ 	.dl_din(ioctl_din),
+-	.dl_nvram(ioctl_index=='d4)
++	.dl_nvram(ioctl_index=='d4),
++	.flip_osd(status[6])   // OSD Flip Screen drives the board cocktail flip (reaches the analog output)
+ );
+ 
+ wire hs, vs, cs;
+@@ -519,7 +521,7 @@
+ wire [8:0] rgbdata  = status[10]? {r,g,b}  : (fg && !bg_a) ? {r,g,b} : {bg_r[7:5],bg_g[7:5],bg_b[7:5]};
+ 
+ wire rotate_ccw=orientation[1];
+-wire flip       = status[6];
++wire flip       = 1'b0;      // flip is done in the board video logic (mcr2.vhd flip_osd)
+ 
+ screen_rotate screen_rotate (.*);
+ 
+--- a/rtl/mcr2.vhd
++++ b/rtl/mcr2.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-11 for MiSTer-TATE (RT-MCR2_20261211): board cocktail flip latch wired to video, XOR OSD Flip Screen
+ ---------------------------------------------------------------------------------
+ -- Midway 90010 CPU board, 91399 Video board, 90913 Sound board
+ -- MCR2 by Dar (darfpga@aol.fr) (09/11/2019)
+@@ -170,6 +171,7 @@
+  dl_din         : out std_logic_vector(7 downto 0);
+  dl_nvram       : in  std_logic;
+  dl_nvram_wr    : in  std_logic;
++ flip_osd       : in  std_logic := '0'; -- OSD flip, XORed with the cocktail flip latch (OP0 D6)
+  flip_out       : out std_logic
+  );
+ end mcr2;
+@@ -185,6 +187,11 @@
+  signal hcnt    : std_logic_vector(9 downto 0) := (others=>'0'); -- horizontal counter
+  signal vcnt    : std_logic_vector(9 downto 0) := (others=>'0'); -- vertical counter
+  signal vflip   : std_logic_vector(9 downto 0) := (others=>'0'); -- vertical counter flip
++ signal flip_scr : std_logic;                    -- cocktail flip latch xor OSD flip
++ signal vscan   : std_logic_vector(9 downto 0); -- video line counter, mirrored (479 - line) when flipped
++ signal hcol    : std_logic_vector(4 downto 0); -- tile column, mirrored (31 - column) when flipped
++ signal sp_nib  : std_logic;                    -- line buffer nibble select, swapped when flipped
++ signal sp_rd_addr : std_logic_vector(7 downto 0); -- line buffer read address, reversed when flipped
+  
+  signal hs_cnt, vs_cnt :std_logic_vector(9 downto 0) ;
+  signal hsync0, hsync1, hsync2, hsync3, hsync4 : std_logic;
+@@ -480,6 +487,14 @@
+ --- sprite machine ---
+ ----------------------
+ vflip <= vcnt(8 downto 0) & top_frame when tv15Khz_mode = '1' else vcnt; -- do not apply mirror flip
++
++-- cocktail flip (MAME mcr.cpp mcr_control_port_w D6, mcr_v.cpp screen_update_mcr):
++-- tilemap mirrored over 512x480, sprites at x' = 466 - x, y' = 450 - y with h/v flip
++flip_scr   <= flip_reg xor flip_osd;
++vscan      <= vflip when flip_scr = '0' else "0111011111" - vflip; -- 479 - line
++hcol       <= hcnt(8 downto 4) when flip_scr = '0' else not hcnt(8 downto 4);
++sp_nib     <= hcnt(0) xor flip_scr;
++sp_rd_addr <= hcnt(8 downto 1) - X"05" when flip_scr = '0' else X"04" - hcnt(8 downto 1);
+ 
+ sp_buffer_sel <= vflip(1) when tv15Khz_mode = '1' else vflip(0);
+ 
+@@ -547,7 +562,7 @@
+ sp_ram_addr <= vcnt(0) & hcnt(8 downto 1) when move_buf = '1' else sp_cnt & sp_input_phase(1 downto 0);
+ sp_ram_we   <= hcnt(0) when move_buf = '1' else '0';
+ 
+-sp_vcnt <= vflip + (sp_ram_do & '0'); -- valid when sp_input_phase = 0
++sp_vcnt <= vscan + (sp_ram_do & '0'); -- valid when sp_input_phase = 0
+ 
+ sp_hflip <= (others => sp_code(6));
+ sp_vflip <= (others => sp_code(7));
+@@ -567,24 +582,24 @@
+ 						sp_graphx_do(3 downto 0) & sp_graphx_do(7 downto 4);		
+ 
+ sp_buffer_ram1_di   <= sp_buffer_ram1_do or sp_graphx_flip       when sp_buffer_sel = '1' else "00000000";
+-sp_buffer_ram1_addr <= sp_hcnt(8 downto 1)                       when sp_buffer_sel = '1' else hcnt(8 downto 1) - X"05";
++sp_buffer_ram1_addr <= sp_hcnt(8 downto 1)                       when sp_buffer_sel = '1' else sp_rd_addr;
+ sp_buffer_ram1_we   <= not sp_hcnt(0) and sp_on_line and pix_ena when sp_buffer_sel = '1' else hcnt(0);
+ 
+ sp_buffer_ram2_di   <= sp_buffer_ram2_do or sp_graphx_flip       when sp_buffer_sel = '0' else "00000000";
+-sp_buffer_ram2_addr <= sp_hcnt(8 downto 1)                       when sp_buffer_sel = '0' else hcnt(8 downto 1) - X"05";
++sp_buffer_ram2_addr <= sp_hcnt(8 downto 1)                       when sp_buffer_sel = '0' else sp_rd_addr;
+ sp_buffer_ram2_we   <= not sp_hcnt(0) and sp_on_line and pix_ena when sp_buffer_sel = '0' else hcnt(0);
+ 
+-sp_vid <= sp_buffer_ram1_do_r(7 downto 4) when (sp_buffer_sel = '0') and (hcnt(0) = '1') else
+-		    sp_buffer_ram1_do_r(3 downto 0) when (sp_buffer_sel = '0') and (hcnt(0) = '0') else
+-		    sp_buffer_ram2_do_r(7 downto 4) when (sp_buffer_sel = '1') and (hcnt(0) = '1') else
++sp_vid <= sp_buffer_ram1_do_r(7 downto 4) when (sp_buffer_sel = '0') and (sp_nib = '1') else
++		    sp_buffer_ram1_do_r(3 downto 0) when (sp_buffer_sel = '0') and (sp_nib = '0') else
++		    sp_buffer_ram2_do_r(7 downto 4) when (sp_buffer_sel = '1') and (sp_nib = '1') else
+ 			 sp_buffer_ram2_do_r(3 downto 0);-- when (sp_buffer_sel = '1') and (hcnt(0) = '0');
+ 
+ --------------------
+ --- char machine ---
+ --------------------
+-bg_ram_addr <= cpu_addr(10 downto 0) when hcnt(0) = '0' else vflip(8 downto 4) & hcnt(8 downto 4) & hcnt(1);
+-
+-bg_code_line <= bg_attr(0) & bg_code_r & (vflip(3 downto 1) xor (bg_attr(2) & bg_attr(2) & bg_attr(2) ) ) & (hcnt(3) xor bg_attr(1));
++bg_ram_addr <= cpu_addr(10 downto 0) when hcnt(0) = '0' else vscan(8 downto 4) & hcol & hcnt(1);
++
++bg_code_line <= bg_attr(0) & bg_code_r & (vscan(3 downto 1) xor (bg_attr(2) & bg_attr(2) & bg_attr(2) ) ) & (hcnt(3) xor bg_attr(1) xor flip_scr);
+ 
+ process (clock_vid)
+ begin
+@@ -606,7 +621,7 @@
+ 					when others => null;
+ 				end case;			
+ 				
+-				case hcnt(2 downto 1) xor (bg_attr(1) & bg_attr(1)) is
++				case hcnt(2 downto 1) xor ((bg_attr(1) xor flip_scr) & (bg_attr(1) xor flip_scr)) is
+ 					when "00"   => bg_palette_addr <= bg_attr(4 downto 3) & bg_graphx2_do(7 downto 6) & bg_graphx1_do(7 downto 6);
+ 					when "01"   => bg_palette_addr <= bg_attr(4 downto 3) & bg_graphx2_do(5 downto 4) & bg_graphx1_do(5 downto 4);
+ 					when "10"   => bg_palette_addr <= bg_attr(4 downto 3) & bg_graphx2_do(3 downto 2) & bg_graphx1_do(3 downto 2);
+@@ -849,8 +864,8 @@
+         flip_reg <= '0';
+     elsif rising_edge(clock_vid) then
+         if cpu_ena = '1' and cpu_ioreq_n = '0' and cpu_wr_n = '0' then
+-            if cpu_addr(7 downto 0) = x"00" then
+-                flip_reg <= cpu_do(4); 
++            if cpu_addr(7 downto 2) = "000000" then -- OP0, ports 00-03 (MAME midway_ssio ioport_write)
++                flip_reg <= cpu_do(6); -- D6 = cocktail flip
+             end if;
+         end if;
+     end if;

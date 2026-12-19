@@ -1,0 +1,25 @@
+--- a/rtl/asuka/tc_mame/tc0100scn_cadash.sv
++++ b/rtl/asuka/tc_mame/tc0100scn_cadash.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-TaitoAsuka_20261213): flipped text layer 7 px offset fixed
+ // tc0100scn_cadash.sv — TC0100SCN Cadash dedicated, MAME-faithful.
+ //
+ // Reference: MAME tc0100scn.cpp (Nicola Salmoria) + asuka.cpp (Cadash setup).
+@@ -149,7 +150,7 @@
+ // MAME tc0100scn.cpp:273-274: set_scrolldx(xd-16, ...), set_scrolldy(yd, ...)
+ // m_dx = xd-16 = -17. m_dy = yd = 8. Cliprect NON entra (clip render, non scroll).
+ // XD = -X_OFFSET, SCROLLDX = XD - 16: Cadash -17, famiglia asuka -16.
+-wire signed [15:0] SCROLLDX = scn_x_off1 ? -16'sd17 : -16'sd16;
++wire signed [15:0] SCROLLDX = scn_x_off1 ? (flip ? -16'sd15 : -16'sd17) : -16'sd16; // the board X offset changes sign when flipped
+ localparam signed [15:0] SCROLLDY = YD;                                      // = 8
+ 
+ // VRAM bases (single-width, MAME tc0100scn.cpp:249-256, 442-444, 306)
+@@ -199,7 +200,7 @@
+ 
+ wire signed [15:0] bg0_sx = -$signed(cr0);
+ wire signed [15:0] bg1_sx = -$signed(cr1);
+-wire signed [15:0] fg0_sx = -$signed(cr2);
++wire signed [15:0] fg0_sx = -$signed(cr2) + (flip ? 16'sd7 : 16'sd0); // the text layer sits 7 pixels off when flipped, games write 7 more to ctrl[2]
+ wire signed [15:0] bg0_sy = -$signed(cr3);
+ wire signed [15:0] bg1_sy = -$signed(cr4);
+ wire signed [15:0] fg0_sy = -$signed(cr5);

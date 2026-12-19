@@ -1,0 +1,26 @@
+--- a/rtl/traverse_usa.vhd
++++ b/rtl/traverse_usa.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-13 for MiSTer-TATE (RT-TraverseUSA_20261213): timing fix: 282 lines at 55.41 Hz instead of 312 at 50.08 Hz
+ ---------------------------------------------------------------------------------
+ -- Traverse USA by Dar (darfpga@aol.fr) (16/03/2019)
+ -- http://darfpga.blogspot.fr
+@@ -362,8 +363,7 @@
+ 				hcnt <= '0'&x"80";
+ 				vcnt <= vcnt + 1;
+ 				if vcnt = '1'&x"FF" then
+-					--vcnt <= '0'&x"E6";  -- from M52 schematics
+-					vcnt <= '0'&x"C8";
++					vcnt <= '0'&x"E6";  -- from M52 schematics
+ 				end if;
+ 			end if;
+ 		end if;
+@@ -745,7 +745,7 @@
+ 	end if;
+   
+ 	if hcnt = hcnt_base then 
+-		if vcnt = 220 then
++		if vcnt = 238 then
+ 			vsync_cnt := X"0";
+ 		else
+ 			if vsync_cnt < X"F" then vsync_cnt := vsync_cnt + 1; end if;

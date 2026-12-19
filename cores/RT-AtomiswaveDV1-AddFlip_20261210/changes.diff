@@ -1,0 +1,226 @@
+--- a/Atomiswave.sv
++++ b/Atomiswave.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-AtomiswaveDV1-AddFlip_20261210): added flip
+ //============================================================================
+ //
+ //  Atomiswave for MiSTer -- work in progress: the 2D core (a test build).
+@@ -87,6 +88,7 @@
+ 	"O[2],Video,480i,240p;",
+ 	"D1O[3],480i fields,Normal,Swapped;",
+ 	"D1O[6],480i flicker filter,On,Off;",
++	"O[13],Flip 180 (added),Off,On;",
+ `ifndef MISTER_DEBUG_NOHDMI
+ 	"O[4],HDMI deinterlace,Weave,Bob;",
+ `endif
+@@ -279,7 +281,7 @@
+ (
+ 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
+ 	.pad(pad), .pad_present(4'b0011), .coin(coin),
+-	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .spg_fast(1'b0), .l2_dis(1'b0),
++	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[13]), .spg_fast(1'b0), .l2_dis(1'b0),
+ 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
+ 	.audio_l, .audio_r,
+ 	.ld_we(1'b0), .ld_addr(26'd0), .ld_data(64'd0), .ld_be(8'd0), .ld_busy(),
+--- a/rtl/aw2d_scanout.sv
++++ b/rtl/aw2d_scanout.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-AtomiswaveDV1-AddFlip_20261210): added flip
+ // Scan-out for the 2D renderer: 640 pixels a line at 13.5 MHz (81 MHz / 6), NTSC line timing (858 samples, 15.73 kHz),
+ // from a frame buffer in DDR3: 480 rows of 640 pixels, xRGB8888, two pixels a 64-bit beat, a row every 512 beats.
+ //   480i  (p240 = 0): 525 lines a frame in two fields, 263 and 262 lines; field 1's vertical sync starts half a line
+@@ -23,6 +24,8 @@
+ 	input  logic        swap,           // 480i: show the fields' rows the other way round
+ 	input  logic        filt,           // 480i: the flicker filter; taken at a frame's start
+ 	input  logic        dpar,           // 240p: the row parity to show; taken at a frame's start
++	input  logic        flip,           // added (not on the original hardware): the picture turned 180 degrees, rows and
++	                                    // pixels read in reverse; taken at a field's start. Sync and timing do not change
+ 	output logic        vbl_start,      // one clock, at a field's first vblank line
+ 	output logic        fld,            // the field shown now (480i), 0 in 240p
+ 	output logic        flt,            // the field shown now is filtered
+@@ -56,6 +59,8 @@
+ 	logic        rpar, rflt;            // fetched on the last one); the row parity of the lines being fetched, and
+ 	                                    // whether their rows below and above are fetched too
+ 	logic [24:0] base;
++	logic        flp;                   // flip, as taken for the field being fetched and shown
++	logic [8:0]  frow;                  // the row pair fetched: fetch_line, or 239 - fetch_line flipped
+ 	assign tick = (cdiv == 3'(CDIV - 1));
+ 	wire  [9:0]  vtot = !il ? 10'd262 : fld ? 10'd262 : 10'd263;
+ 
+@@ -74,7 +79,7 @@
+ 	logic [9:0]  fetch_line, nf, ndone;
+ 	typedef enum logic [1:0] { F_IDLE, F_REQ, F_DATA } fst_t;
+ 	fst_t fst;
+-	wire  [9:0]  rcur = {fetch_line[8:0], rpar};
++	wire  [9:0]  rcur = {frow, rpar};  // flipped: 480i 479 - row (the parity is inverted below), 240p the same parity
+ 	wire  [9:0]  row = (fpart == 2'd1) ? ((rcur == 10'd479) ? rcur : rcur + 10'd1) :
+ 	                   (fpart == 2'd2) ? ((rcur == 10'd0) ? rcur : rcur - 10'd1) : rcur;
+ 	wire  [9:0]  poff = (fpart == 2'd1) ? 10'd320 : (fpart == 2'd2) ? 10'd640 : 10'd0;
+@@ -108,19 +113,20 @@
+ 				if (vc == vtot - 10'd2)
+ 				begin
+ 					base <= fb_base;
++					flp <= flip;
+ 					nf <= 10'd0;
+ 					ndone <= 10'd0;
+ 					// the next field: 480i alternates; the mode and the 240p parity are taken for a new frame
+ 					if (!il || fld)
+ 					begin
+ 						n_il <= !p240; n_fld <= 1'b0; n_par <= dpar;
+-						rpar <= p240 ? dpar : swap;
++						rpar <= p240 ? dpar : swap ^ flip;
+ 						n_flt <= !p240 && filt; rflt <= !p240 && filt;
+ 					end
+ 					else
+ 					begin
+ 						n_il <= il; n_fld <= 1'b1; n_par <= par;
+-						rpar <= !swap;
++						rpar <= !swap ^ flip;
+ 						n_flt <= flt; rflt <= flt;
+ 					end
+ 				end
+@@ -137,6 +143,7 @@
+ 				if (nf < 10'(VACT) && ((vc >= 10'(VACT)) ? (vc == vtot - 10'd1 && nf < 10'd3) : (nf <= vc + 10'd3)))
+ 				begin
+ 					fetch_line <= nf;
++					frow <= flp ? 9'd239 - nf[8:0] : nf[8:0];
+ 					nf <= nf + 10'd1;
+ 					widx <= 9'd0;
+ 					fpart <= 2'd0;
+@@ -179,6 +186,7 @@
+ 			n_il <= 1'b1; n_fld <= 1'b0; n_par <= 1'b0; rpar <= 1'b0;
+ 			flt <= 1'b0; n_flt <= 1'b0; rflt <= 1'b0;
+ 			fst <= F_IDLE;
++			flp <= 1'b0;
+ 			nf <= 10'(VACT);
+ 			ndone <= 10'(VACT);
+ 		end
+@@ -205,12 +213,15 @@
+ 	// The line buffer is read every clock: the pixel's own row (the read the unfiltered output uses, two clocks before
+ 	// the tick) and, in the first three clocks after a tick, its row, the row below and the row above for the filter.
+ 	logic [63:0] cur_q, bel_q, abv_q;
++	// flipped: pixel 639 - x, the beat 319 - x / 2 and the other half of it
++	wire  [8:0]  hx = flp ? 9'd319 - hc[9:1] : hc[9:1];
++	wire         hp = hc[0] ^ flp;
+ 	always_ff @(posedge clk)
+ 	begin
+ 		case (cdiv)
+-			3'd1:    raddr <= {vc[1:0], 10'd320 + {1'b0, hc[9:1]}};
+-			3'd2:    raddr <= {vc[1:0], 10'd640 + {1'b0, hc[9:1]}};
+-			default: raddr <= {vc[1:0], 1'b0, hc[9:1]};
++			3'd1:    raddr <= {vc[1:0], 10'd320 + {1'b0, hx}};
++			3'd2:    raddr <= {vc[1:0], 10'd640 + {1'b0, hx}};
++			default: raddr <= {vc[1:0], 1'b0, hx};
+ 		endcase
+ 		if (cdiv == 3'd2) cur_q <= rq;
+ 		if (cdiv == 3'd3) bel_q <= rq;
+@@ -220,10 +231,10 @@
+ 		begin
+ 			logic [31:0] p;
+ 			logic        vs;
+-			p = hc[0] ? rq[63:32] : rq[31:0];
++			p = hp ? rq[63:32] : rq[31:0];
+ 			if (flt)
+-				p[23:0] = blend(hc[0] ? abv_q[55:32] : abv_q[23:0], hc[0] ? cur_q[55:32] : cur_q[23:0],
+-				                hc[0] ? bel_q[55:32] : bel_q[23:0]);
++				p[23:0] = blend(hp ? abv_q[55:32] : abv_q[23:0], hp ? cur_q[55:32] : cur_q[23:0],
++				                hp ? bel_q[55:32] : bel_q[23:0]);
+ 			hblank <= hc >= 10'(HACT);
+ 			vblank <= vc >= 10'(VACT);
+ 			hsync <= (hc >= 10'(HS0)) && (hc < 10'(HS1));
+--- a/rtl/aw2d_sys.sv
++++ b/rtl/aw2d_sys.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-AtomiswaveDV1-AddFlip_20261210): added flip
+ // aw2d_sys.sv: the 2D renderer's frame player. A frame image (tools/aw2d_player/mkimg.py: a captured frame's polygon
+ // stream, palette and video memory) lies in DDR3; the player reads its header and palette, has the list builder turn its
+ // polygon stream into tile lists, and then has the tile core draw it again and again, a field at every vertical blank,
+@@ -154,7 +155,7 @@
+ 	assign m_be[1] = 8'hff;
+ 
+ 	aw2d_scanout u_scan (
+-		.clk, .rst, .fb_base(FB), .p240(built_p240), .swap, .filt, .dpar, .vbl_start, .fld, .late(sc_late), .flt(sc_flt),
++		.clk, .rst, .fb_base(FB), .p240(built_p240), .swap, .filt, .flip(1'b0), .dpar, .vbl_start, .fld, .late(sc_late), .flt(sc_flt),
+ 		.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
+ 		.mem_rd(m_rd[0]), .mem_addr(m_addr[0]), .mem_burst(m_burst[0]), .mem_busy(m_busy[0]), .mem_rvalid(m_rvalid[0]),
+ 		.mem_rdata(m_rdata)
+--- a/rtl/aw_sys.sv
++++ b/rtl/aw_sys.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-AtomiswaveDV1-AddFlip_20261210): added flip
+ // aw_sys.sv: the Atomiswave for the 2D core, everything but the MiSTer framework: the SH-4 (rtl/sh4/sh4_cpu.sv) on its own
+ // clock behind cpu_bridge.sv, and on the system clock its bus (aw_bus.sv), Holly's system block, DMA engines and
+ // interrupts (holly_sb, holly_ch2, holly_maple, holly_g2dma), the cartridge board (aw_cart), the I/O registers (aw_io),
+@@ -34,6 +35,7 @@
+ 	input  logic        p240,
+ 	input  logic        swap,
+ 	input  logic        filt,
++	input  logic        flip,           // added: the picture turned 180 degrees (aw2d_scanout.sv)
+ 	input  logic        spg_fast,       // simulation only (holly_pvr.sv); 0 on the board
+ 	input  logic        l2_dis,         // the second-level cache off (aw_bus.sv)
+ 	output logic        ce_pix,
+@@ -322,7 +324,7 @@
+ 	logic [6:0][63:0]  p_wdata;
+ 	logic        snap_req, snap_busy, snap_hold, snap_merge;
+ 	holly_pvr #(.TEX_BASE(SNAP_BASE)) u_pvr (
+-		.clk, .rst(rst_core), .rst_video(rst_mem), .p240, .swap, .filt, .spg_fast,
++		.clk, .rst(rst_core), .rst_video(rst_mem), .p240, .swap, .filt, .flip, .spg_fast,
+ 		.r_req(r_req[2]), .r_we, .r_addr(r_addr[12:0]), .r_wdata, .r_ack(ack[2]), .r_rdata(rd[2]),
+ 		.tw_valid, .tw_ready, .tw_data, .tw_last, .c2_valid, .c2_ready, .c2_data,
+ 		.nrm_ev(pvr_ev), .snap_req, .snap_busy, .snap_merge, .snap_hold, .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
+--- a/rtl/holly_pvr.sv
++++ b/rtl/holly_pvr.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-AtomiswaveDV1-AddFlip_20261210): added flip
+ // holly_pvr.sv: the PowerVR2 as the game sees it, around the lean 2D renderer (aw2d_lb, aw2d_core, aw2d_fbw,
+ // aw2d_scanout). After Flycast's pvr_regs.cpp, spg.cpp, ta.cpp and Renderer_if.cpp:
+ //
+@@ -43,6 +44,7 @@
+ 	input  logic        p240,
+ 	input  logic        swap,
+ 	input  logic        filt,
++	input  logic        flip,           // added: the picture turned 180 degrees (aw2d_scanout.sv)
+ 	input  logic        spg_fast,       // simulation only: the sync generator's lines two pixels long (the BIOS's waits pass)
+ 
+ 	// registers
+@@ -228,7 +230,7 @@
+ 	logic        built_p240;
+ 	logic [24:0] sc_addr;
+ 	aw2d_scanout u_scan (
+-		.clk, .rst(rst_video), .fb_base(25'd0), .p240(built_p240), .swap, .filt, .dpar, .vbl_start, .fld, .late(sc_late),
++		.clk, .rst(rst_video), .fb_base(25'd0), .p240(built_p240), .swap, .filt, .flip, .dpar, .vbl_start, .fld, .late(sc_late),
+ 		.flt(sc_flt), .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb(sc_rgb),
+ 		.mem_rd(m_rd[0]), .mem_addr(sc_addr), .mem_burst(m_burst[0]), .mem_busy(m_busy[0]), .mem_rvalid(m_rvalid[0]),
+ 		.mem_rdata(m_rdata)
+--- a/sim/sys/tb_aw_top.sv
++++ b/sim/sys/tb_aw_top.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-AtomiswaveDV1-AddFlip_20261210): added flip
+ // tb_aw_top: aw_sys with plain ports, for tb_aw.cpp (the whole machine from the BIOS).
+ `default_nettype none
+ module tb_aw_top (
+@@ -39,7 +40,7 @@
+ 	logic [15:0] pads [0:3];
+ 	assign pads[0] = pad0; assign pads[1] = pad1; assign pads[2] = pad2; assign pads[3] = pad3;
+ 	aw_sys u_sys (.clk_cpu, .clk, .rst_mem, .rst, .hdr_ok, .pad(pads), .pad_present(4'b0011), .coin,
+-		.p240(1'b0), .swap(1'b0), .filt(1'b0), .spg_fast, .l2_dis(1'b0), .ce_pix(), .hblank(), .vblank, .hsync(), .vsync(), .field, .rgb(),
++		.p240(1'b0), .swap(1'b0), .filt(1'b0), .flip(1'b0), .spg_fast, .l2_dis(1'b0), .ce_pix(), .hblank(), .vblank, .hsync(), .vsync(), .field, .rgb(),
+ 		.audio_l, .audio_r, .ld_we(1'b0), .ld_addr('0), .ld_data('0), .ld_be('0), .ld_busy(),
+ 		.nv_clr(1'b0), .nv_dl(1'b0), .nv_wr(1'b0), .nv_ul(1'b0), .nv_addr('0), .nv_wdata('0), .nv_rdata(), .nv_stall(), .sram_wr(),
+ 		.ddr_busy, .ddr_burst, .ddr_addr, .ddr_dout, .ddr_dout_ready, .ddr_rd, .ddr_din, .ddr_be, .ddr_we, .dbg, .dbg2(), .dbg_reg, .dbg_reg_we, .dbg_reg_addr,
+--- a/sim/sys/tb_pvr_top.sv
++++ b/sim/sys/tb_pvr_top.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-AtomiswaveDV1-AddFlip_20261210): added flip
+ // tb_pvr_top: holly_pvr behind the DDR3 arbiter (its six masters, the window at byte 0x20000000), for tb_pvr.cpp.
+ `default_nettype none
+ module tb_pvr_top (
+@@ -36,7 +37,7 @@
+ 	logic [6:0][7:0] m_burst, m_be;
+ 	logic [6:0][63:0] m_wdata;
+ 	logic [63:0] m_rdata;
+-	holly_pvr u_pvr (.clk, .rst, .rst_video(rst), .p240, .swap, .filt, .spg_fast(1'b0), .r_req, .r_we, .r_addr, .r_wdata, .r_ack, .r_rdata,
++	holly_pvr u_pvr (.clk, .rst, .rst_video(rst), .p240, .swap, .filt, .flip(1'b0), .spg_fast(1'b0), .r_req, .r_we, .r_addr, .r_wdata, .r_ack, .r_rdata,
+ 		.tw_valid, .tw_ready, .tw_data, .tw_last, .c2_valid, .c2_ready, .c2_data, .nrm_ev, .snap_req(), .snap_busy(1'b0), .snap_merge(1'b0), .snap_hold(),
+ 		.ce_pix(), .hblank(), .vblank, .hsync(), .vsync(), .field, .rgb(),
+ 		.m_rd, .m_we, .m_addr, .m_burst, .m_wdata, .m_be, .m_busy, .m_rvalid, .m_rdata, .dbg);

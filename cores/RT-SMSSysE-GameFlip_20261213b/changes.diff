@@ -1,0 +1,204 @@
+--- a/SMS.sv
++++ b/SMS.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-SMSSysE-GameFlip_20261213b): OSD Game Flip: the game's own cocktail flip enabled by substituting 40 program bytes on ROM reads, plus 8 pixel sync move
+ //============================================================================
+ //  SMS replica
+ //
+@@ -203,6 +204,7 @@
+ 	"R[62],Load State (F1-F4);",
+ 	"-;",
+ 	"DIP;",
++	"hAO[68],Game Flip (resets),Off,On;",
+ 	"C,Cheats;",
+ 	"H1OO,Cheats Enabled,ON,OFF;",
+ 	"-;",
+@@ -374,6 +376,7 @@
+ reg        ext_gg_bios_loaded = 0;
+ reg        old_gg_bios_download;
+ reg        old_gg_bios_mode;
++reg        old_megflip;
+ 
+ always_ff @(posedge clk_sys) begin
+ 	old_bios_download    <= bios_download;
+@@ -382,6 +385,7 @@
+ 	old_sc_cart_ram      <= status[60:59];
+ 	old_gg_bios_download <= gg_bios_download;
+ 	old_gg_bios_mode     <= status[49];
++	old_megflip          <= megflip;
+ 
+ 	// Set ext_bios_loaded ONLY after download completes
+ 	if (old_bios_download && !bios_download) begin
+@@ -396,7 +400,7 @@
+ 	// Generate a 40ms pulse (at 50MHz) on BIOS or SC config changes.
+ 	if ((old_bios_mode != status[44:43]) || (old_bios_download ^ bios_download) ||
+ 	    (old_gg_bios_mode != status[49]) || (old_gg_bios_download ^ gg_bios_download) ||
+-	    (old_sc3000_mode != status[58]) || (old_sc_cart_ram != status[60:59])) begin
++	    (old_sc3000_mode != status[58]) || (old_sc_cart_ram != status[60:59]) || (old_megflip != megflip)) begin
+ 		reset_timer <= 22'd2000000;
+ 	end else if (reset_timer > 0) begin
+ 		reset_timer <= reset_timer - 1'd1;
+@@ -494,7 +498,7 @@
+ 	.status(status),
+ 	.status_in(status_in),
+ 	.status_set(status_set),
+-	.status_menumask({status[25],systeme,~dbg_menu,en216p,status[13],~gun_en,~raw_serial,gg,~gg_avail,~bk_ena}),
++	.status_menumask({megflip_avail,status[25],systeme,~dbg_menu,en216p,status[13],~gun_en,~raw_serial,gg,~gg_avail,~bk_ena}),
+ 	.forced_scandoubler(forced_scandoubler),
+ 	.new_vmode(pal),
+ 	.gamma_bus(gamma_bus),
+@@ -579,11 +583,14 @@
+ 
+ // SYSMODE[0]: [0]=EncryptBase,[1]=EncryptBank,[2]=Paddle,[3]=Pedal,[4,5]=E0Type,[6]=E1,[7]=E2
+ // SYSMODE[1]: [0]=
+-reg [7:0] SYSMODE[1];
++reg [7:0] SYSMODE[2];
++wire      megflip_avail = systeme & SYSMODE[1][0];   // MRA: Megumi Rescue game-flip patch available
++wire      megflip = megflip_avail & status[68];
+ reg [7:0] DSW[3];
+ always @(posedge clk_sys) begin
+ 	if (ioctl_wr) begin
+ 		if ((ioctl_index==4  ) && !ioctl_addr[24:1]) SYSMODE[ioctl_addr[0]] <= ioctl_dout;
++		if ((ioctl_index==4  ) && !ioctl_addr[24:0]) SYSMODE[1] <= 8'd0;   // one-byte MRAs clear byte 1
+ 		if ((ioctl_index==254) && !ioctl_addr[24:2]) DSW[ioctl_addr[1:0]] <= ioctl_dout;
+ 	end
+ end
+@@ -985,6 +992,7 @@
+ 	.gg(gg),
+ 	.ggres(ggres),
+ 	.systeme(systeme),
++	.megflip(megflip),
+ 	.bios_en(bios_en),
+ 	.ext_bios_sel(ext_bios_sel),
+ 	.ext_bios_loaded(ext_bios_loaded),
+@@ -1556,6 +1564,7 @@
+ 	.border(border),
+ 	.mask_column(mask_column),
+ 	.cut_mask(status[29]),
++	.hs_late(megflip),
+ 	.smode_M1(smode_M1),
+ 	.smode_M2(smode_M2),
+ 	.smode_M3(smode_M3),
+@@ -1701,7 +1710,7 @@
+ 		osd_btn <= 0;
+ 		if(timeout < 24000000) begin
+ 			timeout <= timeout + 1;
+-			osd_btn <= 1;
++			osd_btn <= ~systeme; // arcade (System E) loads must not open the OSD by themselves
+ 		end
+ 	end
+ 
+--- a/rtl/system.vhd
++++ b/rtl/system.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-13 for MiSTer-TATE (RT-SMSSysE-GameFlip_20261213b): OSD Game Flip: the game's own cocktail flip enabled by substituting 40 program bytes on ROM reads, plus 8 pixel sync move
+ library IEEE;
+ use IEEE.STD_LOGIC_1164.ALL;
+ use IEEE.NUMERIC_STD.ALL; 
+@@ -20,6 +21,7 @@
+ 		gg:			in	 STD_LOGIC;
+ 		ggres:			in STD_LOGIC;
+ 		systeme:		in  STD_LOGIC;
++		megflip:		in  STD_LOGIC := '0';
+ 		-- sg:			in	 STD_LOGIC;		-- sg1000
+ 		bios_en:	in	 STD_LOGIC;
+ 		ext_bios_sel:    in STD_LOGIC;
+@@ -357,6 +359,8 @@
+ 	signal io_gg_port:			std_logic;
+ 	signal io_gg_data_port:		std_logic;
+ 	signal io_systeme_port:		std_logic;
++	signal megflip_hit:		std_logic;
++	signal megflip_D:		std_logic_vector(7 downto 0);
+ 	signal io_sc_mode:			std_logic;
+ 	signal io_sc_ppi_port:		std_logic;
+ 	signal io_sc_legacy_port:	std_logic;
+@@ -1356,6 +1360,54 @@
+ 			dahjee_cart_access_out => dahjee_cart_access,
+ 			rom_a_i_out => rom_a_i
+ 		);
++	-- Megumi Rescue game flip: patched bytes of the main ROM (forced cocktail flip), only while megflip='1'
++	process (A)
++	begin
++		megflip_hit <= '0'; megflip_D <= x"00";
++		case A(14 downto 0) is
++			when "000000000011010" => megflip_hit <= '1'; megflip_D <= x"3E";
++			when "000000000011011" => megflip_hit <= '1'; megflip_D <= x"FF";
++			when "000000000011100" => megflip_hit <= '1'; megflip_D <= x"32";
++			when "000000000011101" => megflip_hit <= '1'; megflip_D <= x"18";
++			when "000000000011110" => megflip_hit <= '1'; megflip_D <= x"C0";
++			when "000000000011111" => megflip_hit <= '1'; megflip_D <= x"C3";
++			when "000000000100000" => megflip_hit <= '1'; megflip_D <= x"B1";
++			when "000000000100001" => megflip_hit <= '1'; megflip_D <= x"53";
++			when "000001111110111" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "000001111111000" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "010010010000000" => megflip_hit <= '1'; megflip_D <= x"18";
++			when "011110100000111" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "011110100001000" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "100001111100111" => megflip_hit <= '1'; megflip_D <= x"18";
++			when "100010001010001" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "100010001010010" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "101001110111110" => megflip_hit <= '1'; megflip_D <= x"06";
++			when "101001111000110" => megflip_hit <= '1'; megflip_D <= x"07";
++			when "101010000010100" => megflip_hit <= '1'; megflip_D <= x"06";
++			when "101010000011100" => megflip_hit <= '1'; megflip_D <= x"06";
++			when "101010000100100" => megflip_hit <= '1'; megflip_D <= x"07";
++			when "101010010001100" => megflip_hit <= '1'; megflip_D <= x"CD";
++			when "101010010001101" => megflip_hit <= '1'; megflip_D <= x"B3";
++			when "101010010001110" => megflip_hit <= '1'; megflip_D <= x"06";
++			when "101010010010000" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "101010010010001" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "101010011000000" => megflip_hit <= '1'; megflip_D <= x"CD";
++			when "101010011000001" => megflip_hit <= '1'; megflip_D <= x"B3";
++			when "101010011000010" => megflip_hit <= '1'; megflip_D <= x"06";
++			when "101010011000011" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "101011011110110" => megflip_hit <= '1'; megflip_D <= x"18";
++			when "101111010100101" => megflip_hit <= '1'; megflip_D <= x"1A";
++			when "101111010100110" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "101111011010000" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "101111011010001" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "101111011010010" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "110010001100010" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "110010001100011" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "110010001100100" => megflip_hit <= '1'; megflip_D <= x"00";
++			when "110010010011001" => megflip_hit <= '1'; megflip_D <= x"FF";
++			when others => null;
++		end case;
++	end process;
+ 	irom_D_out <=	ext_gg_bios_D_out when (bootloader_n='0' and gg_bios_en='1' and cart_memory_selected='0' and A(15 downto 14)="00")
+ 	               else active_bios_D_out when (bootloader_n='0' and gg_bios_en='0' and cart_memory_selected='0' and A(15 downto 14)="00")
+ 	               else ext_bios_D_out when (bootloader_n='0' and gg_bios_en='0' and cart_memory_selected='0' and A(15 downto 14)/="11")
+@@ -1364,6 +1416,7 @@
+ 	               else segadect2_D_out when (encrypt(1 downto 0)="10" and A(15)='0')
+ 						else mc8123_D_out when (encrypt(0)='1' and A(15)='0') or (encrypt(1 downto 0)="11" and A(14)='0')
+ 						else reverse8(rom_do) when (mapper_janggun = '1' and bootloader_n = '1' and janggun_reverse_active = '1')
++						else megflip_D when (megflip='1' and megflip_hit='1' and A(15)='0' and systeme='1')
+ 						else rom_do;
+ 	
+ 	process (clk_sys)
+--- a/rtl/video.vhd
++++ b/rtl/video.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-13 for MiSTer-TATE (RT-SMSSysE-GameFlip_20261213b): OSD Game Flip: the game's own cocktail flip enabled by substituting 40 program bytes on ROM reads, plus 8 pixel sync move
+ library IEEE;
+ use IEEE.STD_LOGIC_1164.ALL;
+ use IEEE.STD_LOGIC_ARITH.ALL;
+@@ -12,6 +13,7 @@
+ 		ggres:        in  std_logic :='0';
+ 		mask_column:	in  std_logic := '0';
+ 		cut_mask:		in	std_logic;
++		hs_late:		in	std_logic := '0';
+ 		smode_M1:		in	 std_logic;
+ 		smode_M2:		in	 std_logic;
+ 		smode_M3:		in	 std_logic;
+@@ -229,9 +231,9 @@
+ 				if hcount = 295 then
+ 					hcount <= conv_std_logic_vector(466,9);
+ 				end if;
+-				if hcount = 280 then
++				if (hs_late = '0' and hcount = 280) or (hs_late = '1' and hcount = 288) then
+ 					hsync_reg <= '1';
+-				elsif hcount = 474 then
++				elsif (hs_late = '0' and hcount = 474) or (hs_late = '1' and hcount = 482) then
+ 					hsync_reg <= '0';
+ 				end if;
+ 			end if;

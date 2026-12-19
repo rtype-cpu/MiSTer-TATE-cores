@@ -1,0 +1,90 @@
+--- a/files.qip
++++ b/files.qip
+@@ -84,6 +84,7 @@
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/cave/CaveHotdogAudioHardwareDiagnostic.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/cave/CaveDebugOverlay.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/cave/MazingerBootWatchdog.sv
++set_global_assignment -name SYSTEMVERILOG_FILE rtl/cave/AirGalletStartupReset.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/cave/MazingerMainDecoder.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/cave/MazingerMainReadMux.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/cave/MazingerMainMap.sv
+--- a/rtl/cave/Main.sv
++++ b/rtl/cave/Main.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-CaveBanpresto_20261210): power-on second CPU reset for the older Air Gallet sets
+ // This file is a Codex-assisted rewrite based on the original work of
+ // Josh Bassett (nullobject).
+ 
+@@ -1469,10 +1470,20 @@
+     end
+   end // always @(posedge)
+ 
++  wire airGalletCpuReset;
++  AirGalletStartupReset airGalletStartupReset (
++    .clock       (clock),
++    .reset       (reset),
++    .game_active (gameIsAirGallet),
++    .ss_load     (mainControlRestoreLoad),
++    .cpu_reset   (airGalletCpuReset)
++  );
++
+   wire mainCpuReset =
+-    gameIsMazinger ? mazingerCpuReset :
+-    gameIsMetmqstr ? metmqstrCpuReset :
+-                     reset;
++    gameIsMazinger  ? mazingerCpuReset :
++    gameIsMetmqstr  ? metmqstrCpuReset :
++    gameIsAirGallet ? airGalletCpuReset :
++                      reset;
+ `ifdef CAVE_ENABLE_DEBUG_OVERLAY
+   reg  [63:0] mazingerDebugSeen;
+   reg  [23:0] mazingerDebugLastAddr;
+--- /dev/null
++++ b/rtl/cave/AirGalletStartupReset.sv
+@@ -0,0 +1,46 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-CaveBanpresto_20261210): power-on second CPU reset for the older Air Gallet sets
++// Air Gallet power-on reset circuit.
++// The board resets the 68000 a second time shortly after power-on. The older
++// Air Gallet program (agalleta and its regional sets) depends on it: on a cold
++// start it writes a RAM signature and waits in a loop for that second reset.
++// The newer program skips the check. This gives one 16-cycle CPU reset pulse
++// 1 ms after the core leaves reset, the same timing MAME uses.
++module AirGalletStartupReset #(
++  parameter integer DELAY_CYCLES = 32000 // 1 ms at the 32 MHz CPU clock
++) (
++  input  clock,
++  input  reset,
++  input  game_active,
++  input  ss_load,
++  output cpu_reset
++);
++  reg [15:0] delayCounter;
++  reg [4:0]  pulseCounter;
++  reg        done;
++
++  assign cpu_reset = reset | (|pulseCounter);
++
++  always @(posedge clock) begin
++    if (reset) begin
++      delayCounter <= 16'd0;
++      pulseCounter <= 5'd0;
++      done <= 1'b0;
++    end
++    else if (ss_load | ~game_active) begin
++      // A restored save state is past power-on, and other games never pulse.
++      delayCounter <= 16'd0;
++      pulseCounter <= 5'd0;
++      done <= 1'b1;
++    end
++    else if (|pulseCounter)
++      pulseCounter <= pulseCounter - 5'd1;
++    else if (~done) begin
++      if (delayCounter == DELAY_CYCLES - 1) begin
++        pulseCounter <= 5'd16;
++        done <= 1'b1;
++      end
++      else
++        delayCounter <= delayCounter + 16'd1;
++    end
++  end
++endmodule

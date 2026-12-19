@@ -1,0 +1,500 @@
+--- /dev/null
++++ b/src/FLIP_NOTE.md
+@@ -0,0 +1,9 @@
++# Flip 180 (added)
++
++Added feature: 180° screen flip for rotated cabinets. The original board has no screen flip.
++
++OSD: `Flip 180 (added)` (status bit O[103]), Off by default. Off = stock output, bit-identical.
++On = the finished picture is stored in a DDRAM frame buffer and shown rotated 180 degrees on
++both the analog and the HDMI output, one frame late. The game itself (raster timing, VBLANK,
++32V interrupt) is not changed. While it is On, the APB Orientation option (HDMI framebuffer
++rotation) is disabled because the frame buffer uses the same DDRAM port.
+--- a/src/atarisys2.sv
++++ b/src/atarisys2.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-atarisys2-AddFlip_20261210): added flip: full-frame DDRAM frame buffer, one frame late
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ // Copyright (c) 2026 RetroShrimp. GPL v2 or later.
+ 
+@@ -215,6 +216,9 @@
+ 	// field is deliberate -- screen_rotate has exactly three usable states -- see the rotation
+ 	// block below for the decode.
+ 	"h4O[94:93],Orientation,Vert,No Rotate,No Rotate 180;",
++	// ADDED FEATURE (not in the original hardware): 180-degree flip of the core video output for
++	// rotated cabinets -- the original board has no screen flip. See sys2_flip180.sv.
++	"O[103],Flip 180 (added),Off,On;",
+ 	`PB_STEER_MENU
+ 	"-;",
+ 	`PB_DIP_MENU
+@@ -231,6 +235,8 @@
+ wire         forced_scandoubler;
+ wire  [1:0]  buttons;
+ wire [127:0] status;
++// ADDED FEATURE: O[103] "Flip 180 (added)". Off (0) = stock behaviour, bit-identical outputs.
++wire         flip180_en = status[103];
+ // HPS "Direct Video" (hps_io cfg[10]): the raw core video goes straight out with the scaler
+ // bypassed, so the DDRAM framebuffer cannot be presented at all. Read only by the orientation
+ // decode, which forces passthrough while it is set.
+@@ -367,6 +373,7 @@
+ wire       video_hsync;
+ wire       video_vsync;
+ wire       video_de;
++wire       video_de_next;   // ADDED (Flip 180)
+ 
+ sys2_video_timing video_timing
+ (
+@@ -399,7 +406,7 @@
+ //    O[94:93] APB's Orientation. O[95] is now SPARE -- it was the old 1-bit Rotation option,
+ //    replaced by the 2-bit field below it. O[97:96] is Paperboy's Coins/Credit, and
+ //    O[99:98] + O[101:100] are the two steering-feel fields (PB_STEER_MENU);
+-//    O[102] is Invert stick Y; O[103] and up are free. Note O[51:46] is CRT H-Position -- a debug control was briefly
++//    O[102] is Invert stick Y; O[103] is the added Flip 180; O[104] and up are free. Note O[51:46] is CRT H-Position -- a debug control was briefly
+ //    mis-assigned to O[47:46] and collided with it.)
+ // Ported from Arcade-Raiden_MiSTer by rmonic79 (GPL-3.0). Raiden's companion CRT H-Size control
+ // is deliberately NOT here: it stretches pixels in whole CLK_VIDEO periods, and Paperboy runs a
+@@ -444,6 +451,12 @@
+ // buffered line carried any active video (see the module header for why a vblank input would be
+ // misaligned by the back porch).
+ wire       hpos_active = |status[51:46];
++
++// ADDED FEATURE: Flip 180. With the option off these are plain wires to the renderer output.
++wire [7:0] flip_r, flip_g, flip_b;
++wire [7:0] vid_r = flip180_en ? flip_r : video_red;
++wire [7:0] vid_g = flip180_en ? flip_g : video_green;
++wire [7:0] vid_b = flip180_en ? flip_b : video_blue;
+ wire [7:0] hpos_r, hpos_g, hpos_b;
+ wire       hpos_de;
+ 
+@@ -453,9 +466,9 @@
+ 	.reset   (reset),
+ 	.ce_pix  (ce_pix),
+ 	.hoffset ($signed({status[51], status[51:46]})),
+-	.r_in    (video_red),
+-	.g_in    (video_green),
+-	.b_in    (video_blue),
++	.r_in    (vid_r),
++	.g_in    (vid_g),
++	.b_in    (vid_b),
+ 	.hs_in   (video_hsync),                     // native HSync, never the shifted one
+ 	.de_in   (video_de),
+ 	.r_out   (hpos_r),
+@@ -468,9 +481,9 @@
+ // repositioned picture and its DE window have to travel together.
+ wire vga_de_in = hpos_active ? hpos_de : video_de;
+ 
+-assign VGA_R = hpos_active ? hpos_r : video_red;
+-assign VGA_G = hpos_active ? hpos_g : video_green;
+-assign VGA_B = hpos_active ? hpos_b : video_blue;
++assign VGA_R = hpos_active ? hpos_r : vid_r;
++assign VGA_G = hpos_active ? hpos_g : vid_g;
++assign VGA_B = hpos_active ? hpos_b : vid_b;
+ 
+ // ---- Scale ------------------------------------------------------------------------------------
+ // video_freak SCALE codes: 0 normal, 1 V-integer, 2 HV-integer narrower, 3 HV-integer wider,
+@@ -538,11 +551,27 @@
+ // has bit 95 set is harmless -- nothing reads it now, and the new field's bits power up at 0.
+ wire vertical_game = (game_id == SYS2_GAME_APB);
+ wire [1:0] o_orient = status[94:93];        // OSD: "Orientation: Vert / No Rotate / No Rotate 180"
+-wire fb_no_rotate  = ~vertical_game | (o_orient != 2'd0) | direct_video;
+-wire fb_flip       =  vertical_game & (o_orient == 2'd2) & ~direct_video;
++// ADDED FEATURE: Flip 180 takes over DDRAM for its own frame buffer, so while it is on the
++// screen_rotate framebuffer is forced off (HDMI then shows the flipped raster unrotated).
++wire fb_no_rotate  = ~vertical_game | (o_orient != 2'd0) | direct_video | flip180_en;
++wire fb_flip       =  vertical_game & (o_orient == 2'd2) & ~direct_video & ~flip180_en;
+ // Consumed by the aspect-ratio block at the top of the file: only state 0 presents a portrait
+ // frame. 180 runs THROUGH the framebuffer but comes back out landscape (FB_WIDTH <= hsz).
+-wire ar_rotated    =  vertical_game & (o_orient == 2'd0) & ~direct_video;
++wire ar_rotated    =  vertical_game & (o_orient == 2'd0) & ~direct_video & ~flip180_en;
++
++// ADDED FEATURE: DDRAM is shared with the Flip 180 frame buffer. Off = screen_rotate, as stock.
++wire  [7:0] sr_ddram_burstcnt, fl_ddram_burstcnt;
++wire [28:0] sr_ddram_addr,     fl_ddram_addr;
++wire [63:0] sr_ddram_din,      fl_ddram_din;
++wire  [7:0] sr_ddram_be,       fl_ddram_be;
++wire        sr_ddram_we,       fl_ddram_we;
++wire        sr_ddram_rd,       fl_ddram_rd;
++assign DDRAM_BURSTCNT = flip180_en ? fl_ddram_burstcnt : sr_ddram_burstcnt;
++assign DDRAM_ADDR     = flip180_en ? fl_ddram_addr     : sr_ddram_addr;
++assign DDRAM_DIN      = flip180_en ? fl_ddram_din      : sr_ddram_din;
++assign DDRAM_BE       = flip180_en ? fl_ddram_be       : sr_ddram_be;
++assign DDRAM_WE       = flip180_en ? fl_ddram_we       : sr_ddram_we;
++assign DDRAM_RD       = flip180_en ? fl_ddram_rd       : sr_ddram_rd;
+ 
+ screen_rotate screen_rotate
+ (
+@@ -569,12 +598,12 @@
+ 	.FB_LL    (FB_LL),
+ 	.DDRAM_CLK     (DDRAM_CLK),
+ 	.DDRAM_BUSY    (DDRAM_BUSY),
+-	.DDRAM_BURSTCNT(DDRAM_BURSTCNT),
+-	.DDRAM_ADDR    (DDRAM_ADDR),
+-	.DDRAM_DIN     (DDRAM_DIN),
+-	.DDRAM_BE      (DDRAM_BE),
+-	.DDRAM_WE      (DDRAM_WE),
+-	.DDRAM_RD      (DDRAM_RD)
++	.DDRAM_BURSTCNT(sr_ddram_burstcnt),
++	.DDRAM_ADDR    (sr_ddram_addr),
++	.DDRAM_DIN     (sr_ddram_din),
++	.DDRAM_BE      (sr_ddram_be),
++	.DDRAM_WE      (sr_ddram_we),
++	.DDRAM_RD      (sr_ddram_rd)
+ );
+ assign FB_FORCE_BLANK = 1'b0;
+ 
+@@ -2324,7 +2353,36 @@
+ 	.blue       (video_blue),
+ 	.hsync_o    (video_hsync),
+ 	.vsync_o    (video_vsync),
+-	.de_o       (video_de)
++	.de_o       (video_de),
++	.de_next_o  (video_de_next)
++);
++
++// ---------------------------------------------------------------------------
++// ADDED FEATURE (not original hardware): Flip 180 for rotated cabinets. The original board has
++// no screen flip. Captures the finished pixel stream (raw palette words, aligned with the
++// renderer's own RGB register) into a DDRAM frame buffer and replays the previous frame
++// reversed. The raster, sync, VBLANK and the 32V IRQ are untouched; the picture is one frame
++// late while the option is on. Held in reset (DDRAM idle) while the option is off.
++sys2_flip180 flip180
++(
++	.clk             (clk_sys),
++	.reset           (reset | ~flip180_en),
++	.ce_pix          (ce_pix),
++	.act             (video_de_next),
++	.vsync           (video_vsync),
++	.pal_word        (palette_video_data),
++	.r               (flip_r),
++	.g               (flip_g),
++	.b               (flip_b),
++	.DDRAM_BUSY      (DDRAM_BUSY),
++	.DDRAM_BURSTCNT  (fl_ddram_burstcnt),
++	.DDRAM_ADDR      (fl_ddram_addr),
++	.DDRAM_DOUT      (DDRAM_DOUT),
++	.DDRAM_DOUT_READY(DDRAM_DOUT_READY),
++	.DDRAM_RD        (fl_ddram_rd),
++	.DDRAM_DIN       (fl_ddram_din),
++	.DDRAM_BE        (fl_ddram_be),
++	.DDRAM_WE        (fl_ddram_we)
+ );
+ 
+ 
+--- a/src/files.qip
++++ b/src/files.qip
+@@ -51,6 +51,7 @@
+ # ---- video -------------------------------------------------------------------
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/sys2_video_timing.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/video/sys2_palette.sv
++set_global_assignment -name SYSTEMVERILOG_FILE rtl/video/sys2_flip180.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/video/sys2_priority.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/video/sys2_pen4.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/video/sys2_pf_linebuf.sv
+--- /dev/null
++++ b/src/rtl/video/sys2_flip180.sv
+@@ -0,0 +1,278 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-atarisys2-AddFlip_20261210): added flip: full-frame DDRAM frame buffer, one frame late
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Added feature (not original hardware): 180-degree screen flip for rotated cabinets.
++// The original Atari System 2 board has no screen flip.
++//
++// Full-frame DDRAM frame buffer, one frame of latency.
++//
++// Why a frame buffer and not "render line 383-v instead of v": APB rewrites the playfield
++// scroll and tile bank part-way down the screen (raster splits, see the yscroll note in
++// atarisys2.sv: 1,1,2,2,1 bank writes per frame), and the motion-object / playfield
++// prefetchers run lines ahead of the beam. Rendering a mirrored line number would apply every
++// mid-frame split to the wrong band of the screen. Capturing the finished pixel stream and
++// replaying it reversed is exact by construction: the CPU-visible raster (counters, VBLANK,
++// 32V IRQ) is untouched and each output frame is the previous rendered frame rotated 180.
++//
++// Why DDRAM: a 512x384 frame does not fit in the remaining M10K (the T-11 program ROM alone
++// is 2 Mbit of block RAM).
++//
++// What is stored: the raw 16-bit palette word (RRRRGGGGBBBBIIII) the renderer converts on the
++// same edge, 4 pixels per 64-bit DDRAM word, so colours are exact (the palette as it was when
++// the pixel was rendered). The writer stores the frame already REVERSED (pixel p of the frame
++// goes to output position N-1-p), so the reader just streams ascending bursts.
++//
++// Timing contract (all in clk = clk_sys, ce = ce_pix):
++//   On a ce edge where `act` is high, `pal_word` is the palette word for the pixel the renderer
++//   registers into its RGB outputs on that SAME edge, and `act` is the renderer's own
++//   ~(hblank|vblank) for that pixel. The RGB outputs of this module are registered on that same
++//   edge, so they line up with the renderer's de_o/hsync_o/vsync_o exactly -- no extra delay.
++module sys2_flip180 #(
++	parameter logic [28:0] BASE   = 29'h6000000,   // 64-bit word address (byte 0x30000000)
++	parameter int          NWORDS = 49152          // 512*384/4 words per frame
++) (
++	input  logic        clk,
++	input  logic        reset,      // hold in reset while the option is off
++	input  logic        ce_pix,
++	input  logic        act,        // pixel being registered this ce edge is active
++	input  logic        vsync,      // renderer vsync_o (frame boundary)
++	input  logic [15:0] pal_word,
++
++	output logic [7:0]  r,
++	output logic [7:0]  g,
++	output logic [7:0]  b,
++
++	input  logic        DDRAM_BUSY,
++	output logic  [7:0] DDRAM_BURSTCNT,
++	output logic [28:0] DDRAM_ADDR,
++	input  logic [63:0] DDRAM_DOUT,
++	input  logic        DDRAM_DOUT_READY,
++	output logic        DDRAM_RD,
++	output logic [63:0] DDRAM_DIN,
++	output logic  [7:0] DDRAM_BE,
++	output logic        DDRAM_WE
++);
++
++localparam int BURST = 16;
++
++logic ce_act;
++assign ce_act = ce_pix & act;
++
++// ---- frame boundary ------------------------------------------------------------------------
++logic vs_d;
++logic vs_rise;
++logic wbuf;            // buffer being written this frame
++logic rbuf;            // buffer being read (the previous frame)
++always_ff @(posedge clk) begin
++	if (reset) vs_d <= 1'b0;
++	else if (ce_pix) vs_d <= vsync;
++end
++assign vs_rise = ce_pix & vsync & ~vs_d;
++
++// ---- writer: pack 4 pixels, push {addr,data} into a small FIFO -----------------------------
++logic [17:0] wp;                 // active pixel index in this frame
++logic [63:0] wword;
++logic [15:0] widx;               // word index within the buffer (reversed)
++
++localparam int WAW = 6;          // 64-entry write FIFO
++logic [80:0] wq [0:(1<<WAW)-1];
++logic [WAW-1:0] wq_w, wq_r;
++logic [WAW:0]   wq_cnt;
++logic [80:0]    wq_q;
++logic           wq_push, wq_pop;
++logic [80:0]    wq_din;
++
++logic wq_ok;
++assign wq_ok = wq_push && (wq_cnt < (1 << WAW));   // drop (never expected) rather than corrupt the head
++always_ff @(posedge clk) begin
++	if (wq_ok) wq[wq_w] <= wq_din;
++	wq_q <= wq[wq_r];
++end
++
++always_comb begin
++	widx   = 16'(NWORDS - 1) - 16'(wp[17:2]);
++	wq_din = {wbuf, widx, pal_word, wword[47:0]};
++	wq_push = ce_act && (wp[1:0] == 2'd3) && (wp[17:2] < NWORDS);
++end
++
++always_ff @(posedge clk) begin
++	if (reset) begin
++		wp <= '0; wword <= '0; wbuf <= 1'b0; rbuf <= 1'b1;
++	end else begin
++		if (vs_rise) begin
++			wp   <= '0;
++			wbuf <= ~wbuf;
++			rbuf <= wbuf;        // read back the frame that just finished
++		end else if (ce_act) begin
++			wp <= wp + 1'd1;
++			// input slot s goes to bits [16s +: 16]: the reader takes the TOP slot first,
++			// which reverses the pixel order inside the word.
++			case (wp[1:0])
++				2'd0: wword[15:0]  <= pal_word;
++				2'd1: wword[31:16] <= pal_word;
++				2'd2: wword[47:32] <= pal_word;
++				default: ;
++			endcase
++		end
++	end
++end
++// (slot 3 goes straight into wq_din: {pal_word, wword[47:0]} = bits 63:48 .. 15:0)
++
++// ---- reader FIFO ---------------------------------------------------------------------------
++localparam int RAW = 8;          // 256 x 64-bit read FIFO
++logic [63:0]    rf [0:(1<<RAW)-1];
++logic [RAW-1:0] rf_w, rf_r;
++logic [RAW:0]   rf_cnt;          // words stored and not yet popped
++logic [RAW:0]   outstanding;     // words requested, not yet returned
++logic [63:0]    rf_q;
++logic           rf_pop;
++
++always_ff @(posedge clk) begin
++	if (DDRAM_DOUT_READY) rf[rf_w] <= DDRAM_DOUT;
++	rf_q <= rf[rf_r];
++end
++
++// ---- DDRAM command arbiter -----------------------------------------------------------------
++typedef enum logic [1:0] { C_IDLE, C_WPREP, C_WR, C_RD } cmd_t;
++cmd_t cst;
++logic [16:0] rd_req;             // words requested so far this frame
++logic        restart_pend;
++logic        rd_ok;
++logic        rd_issue;
++
++assign rd_ok = !restart_pend && (rd_req < NWORDS) &&
++               ((rf_cnt + outstanding) <= ((1 << RAW) - BURST));
++
++assign DDRAM_BE = 8'hFF;
++
++always_ff @(posedge clk) begin
++	if (reset) begin
++		cst <= C_IDLE;
++		DDRAM_WE <= 1'b0; DDRAM_RD <= 1'b0;
++		DDRAM_ADDR <= '0; DDRAM_DIN <= '0; DDRAM_BURSTCNT <= 8'd1;
++		wq_r <= '0;
++	end else begin
++		case (cst)
++			C_IDLE: begin
++				if (wq_cnt != 0) cst <= C_WPREP;           // wq_q settles on this edge
++				else if (rd_ok) begin
++					DDRAM_RD       <= 1'b1;
++					DDRAM_BURSTCNT <= 8'(BURST);
++					DDRAM_ADDR     <= BASE + {rbuf, 16'(rd_req)};
++					cst            <= C_RD;
++				end
++			end
++			C_WPREP: begin
++				DDRAM_WE       <= 1'b1;
++				DDRAM_BURSTCNT <= 8'd1;
++				DDRAM_ADDR     <= BASE + {wq_q[80], wq_q[79:64]};
++				DDRAM_DIN      <= wq_q[63:0];
++				wq_r           <= wq_r + 1'd1;
++				cst            <= C_WR;
++			end
++			C_WR: if (!DDRAM_BUSY) begin DDRAM_WE <= 1'b0; cst <= C_IDLE; end
++			C_RD: if (!DDRAM_BUSY) begin DDRAM_RD <= 1'b0; cst <= C_IDLE; end
++			default: cst <= C_IDLE;
++		endcase
++	end
++end
++assign wq_pop   = (cst == C_WPREP);
++assign rd_issue = (cst == C_RD) && !DDRAM_BUSY;
++
++always_ff @(posedge clk) begin
++	if (reset) begin
++		wq_w <= '0; wq_cnt <= '0;
++	end else begin
++		if (wq_ok) wq_w <= wq_w + 1'd1;
++		wq_cnt <= wq_cnt + (wq_ok ? 1'd1 : 1'd0) - (wq_pop ? 1'd1 : 1'd0);
++	end
++end
++
++// ---- reader: requests, returns, frame restart ----------------------------------------------
++// consumer side
++logic [63:0] cur, nxt;
++logic        nxt_valid;
++logic        cur_valid;
++logic        ld;                 // second cycle of a FIFO -> nxt load
++logic [1:0]  slot;
++logic [7:0]  skip;
++logic        underflow;
++logic        discard;
++
++assign underflow = ce_act && (slot == 2'd0) && !nxt_valid;
++assign discard   = ld && ((skip != 0) || underflow);
++assign rf_pop    = ld;
++
++always_ff @(posedge clk) begin
++	if (reset) begin
++		rd_req <= '0; outstanding <= '0; restart_pend <= 1'b0;
++		rf_w <= '0; rf_r <= '0; rf_cnt <= '0;
++		nxt_valid <= 1'b0; cur_valid <= 1'b0; ld <= 1'b0; slot <= 2'd0; skip <= '0;
++		cur <= '0; nxt <= '0;
++	end else if (restart_pend && outstanding == 0 && cst != C_RD) begin
++		// Between frames (we are in VBLANK): drop whatever is left and start over on the
++		// buffer the writer just finished.
++		restart_pend <= 1'b0;
++		rd_req <= '0; rf_w <= '0; rf_r <= '0; rf_cnt <= '0;
++		nxt_valid <= 1'b0; cur_valid <= 1'b0; ld <= 1'b0; slot <= 2'd0; skip <= '0;
++	end else begin
++		if (vs_rise) restart_pend <= 1'b1;
++
++		if (rd_issue) rd_req <= rd_req + 17'(BURST);
++		outstanding <= outstanding + (rd_issue ? (RAW+1)'(BURST) : '0) - (DDRAM_DOUT_READY ? 1'd1 : 1'd0);
++		if (DDRAM_DOUT_READY) rf_w <= rf_w + 1'd1;
++		rf_cnt <= rf_cnt + (DDRAM_DOUT_READY ? 1'd1 : 1'd0) - (rf_pop ? 1'd1 : 1'd0);
++
++		// FIFO -> nxt: cycle 1 lets rf_q settle on the head, cycle 2 takes it.
++		ld <= 1'b0;
++		if (!ld && !nxt_valid && rf_cnt != 0 && !(ce_act && slot == 2'd0)) ld <= 1'b1;
++		if (ld) begin
++			rf_r <= rf_r + 1'd1;
++			if (!discard) begin
++				nxt <= rf_q;
++				nxt_valid <= 1'b1;
++			end
++		end
++
++		// skip: groups the consumer had to pass over while starved; their words are dropped
++		// when they finally arrive so the rest of the frame stays aligned.
++		skip <= skip + (underflow ? 1'd1 : 1'd0) - (discard ? 1'd1 : 1'd0);
++
++		if (ce_act) begin
++			slot <= slot + 1'd1;
++			if (slot == 2'd0) begin
++				cur <= nxt;
++				cur_valid <= nxt_valid;
++				if (nxt_valid) nxt_valid <= 1'b0;
++			end
++		end
++	end
++end
++
++// ---- output: same edge as the renderer's RGB register ----------------------------------------
++logic [63:0] word_now;
++logic [15:0] pix;
++logic [7:0]  pr, pg, pb;
++assign word_now = (slot == 2'd0) ? nxt : cur;
++always_comb begin
++	case (slot)
++		2'd0:    pix = word_now[63:48];
++		2'd1:    pix = word_now[47:32];
++		2'd2:    pix = word_now[31:16];
++		default: pix = word_now[15:0];
++	endcase
++end
++sys2_palette u_pal (.color_word(pix), .r(pr), .g(pg), .b(pb));
++
++always_ff @(posedge clk) begin
++	if (reset) begin
++		r <= '0; g <= '0; b <= '0;
++	end else if (ce_pix) begin
++		if (act && ((slot == 2'd0) ? nxt_valid : cur_valid)) begin
++			r <= pr; g <= pg; b <= pb;
++		end else begin
++			r <= '0; g <= '0; b <= '0;
++		end
++	end
++end
++
++endmodule
+--- a/src/rtl/video/sys2_video_render.sv
++++ b/src/rtl/video/sys2_video_render.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-atarisys2-AddFlip_20261210): added flip: full-frame DDRAM frame buffer, one frame late
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ // Copyright (c) 2026 RetroShrimp. GPL v2 or later.
+ 
+@@ -129,7 +130,10 @@
+ 	output logic [7:0]  blue,
+ 	output logic        hsync_o,
+ 	output logic        vsync_o,
+-	output logic        de_o
++	output logic        de_o,
++	// ADDED (Flip 180): the active flag of the pixel being registered into red/green/blue on
++	// this ce edge, i.e. the value de_o takes on that edge. Observation only.
++	output logic        de_next_o
+ );
+ 
+ // ---- scroll application timing ----
+@@ -244,6 +248,7 @@
+ logic       hs2, vs2, hb2, vb2;
+ // stage 3 -> 4
+ logic       hs3, vs3, hb3, vb3;
++assign de_next_o = ~(hb3 | vb3);
+ 
+ // playfield pixel-x/y after scroll (10-bit / 9-bit adds wrap mod 1024 / mod 512,
+ // matching the 128x8 / 64x8 playfield extent).

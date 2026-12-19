@@ -1,0 +1,136 @@
+--- a/SkySmasher.sv
++++ b/SkySmasher.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-SkySmasher_20261212): board flip made to work, CW text position fixed
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ /*  This file is part of SkySmasher_MiSTer.
+ 
+@@ -629,11 +630,19 @@
+ wire [8:0]  vpos_logic = timing_vpos[8:0] - V_VIS_START_TOP;
+ // Tile_layer prefetch usa target_y = vpos+1 (la riga ROMda mostrare al display
+ // vpos=N+1). Quando flip ON serve target_y = V_VISIBLE-1-(N+1) = 222-N.
+-wire [8:0]  vpos_for_pf   = flip_screen ? (9'd222 - vpos_logic) : vpos_logic;
++// Flipped: line N shows row 223-N. The prefetch during line N-1 asks for vpos+1, so
++// give it 221-vpos (222 at vpos -1). At vpos 222 ask for row 0 via 223 (wraps to 0);
++// from vpos 223 on (blanking) give an invisible line so nothing is prefetched.
++wire [8:0]  vpos_flip_pf  = (vpos_logic == 9'd222) ? 9'd223 :
++                            (vpos_logic <  9'd222 || vpos_logic == 9'd511) ? (9'd221 - vpos_logic) : 9'd300;
++wire [8:0]  vpos_for_pf   = flip_screen ? vpos_flip_pf : vpos_logic;
+ // Text renderer legge tile direttamente da eff_y = vpos (no prefetch ahead).
+ wire [8:0]  vpos_for_text = flip_screen ? (9'd223 - vpos_logic) : vpos_logic;
+ // Read path (X): tile_layer linebuf[hpos]. Per text è eff_x = hpos+scroll.
+-wire [9:0]  hpos_for_read = flip_screen ? (10'd255 - hpos_logic) : hpos_logic;
++// Line buffers are read at hpos+1 one clock early: 253-h shows pixel 255-h.
++wire [9:0]  hpos_for_read = flip_screen ? (10'd253 - hpos_logic) : hpos_logic;
++// Text runs 2 pixels behind the tile layers once flipped: 251-h shows pixel 255-h.
++wire [9:0]  hpos_for_text = flip_screen ? (10'd251 - hpos_logic) : hpos_logic;
+ 
+ // ── Text layer renderer (8x8, 4bpp, 64x32 grid) ─────────────────────────────
+ // Char ROM caricata via ioctl da MRA: txtiles SDRAM region 0x040000..0x05FFFF
+@@ -654,7 +663,7 @@
+ 	.clk          (clk_sys),
+ 	.reset        (reset),
+ 	.ce_pix       (ce_pix),
+-	.hpos         (hpos_for_read),
++	.hpos         (hpos_for_text),
+ 	.vpos         (vpos_for_text),
+ 	.de           (video_de),
+ 	.layer_en     (map_ctrl_l0[3] & ~status[29]),
+@@ -777,7 +786,7 @@
+ 
+ SkySmasher_sprite_renderer u_spr (
+ 	.clk(clk_sys), .reset(reset), .ce_pix(ce_pix),
+-	.hpos(hpos_for_read), .vpos(vpos_logic),
++	.hpos(hpos_for_read), .vpos(vpos_for_pf),
+ 	.de(video_de), .layer_en(map_ctrl_l0[4] & ~status[33]),    // bit4 = sprite enable, OSD off
+ 	.new_line(layer_new_line),
+ 	.xoff(10'sd0), .yoff(10'sd0),      // SPR nessun offset (renderer -16 interno)
+--- a/rtl/SkySmasher/SkySmasher_main_top.sv
++++ b/rtl/SkySmasher/SkySmasher_main_top.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-SkySmasher_20261212): board flip made to work, CW text position fixed
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ /*  This file is part of SkySmasher_MiSTer.
+ 
+@@ -127,7 +128,9 @@
+ assign yscroll_mg     = crtc_scroll_mg_y;
+ // ctrl_l0 espone layer enable + flip:
+ //   [0]=BG, [1]=MG, [2]=FG, [3]=Text, [4]=Spr, [5]=flip, [6]=dyn_size
+-assign ctrl_l0        = {9'd0, crtc_dyn_size, crtc_flip_screen,
++wire [15:0] ctrl_c0100;
++// Flip screen: CRTC reg 1A bit 0, or the board's 0C0100 control word bit 15 low
++assign ctrl_l0        = {9'd0, crtc_dyn_size, crtc_flip_screen | ~ctrl_c0100[15],
+                           crtc_layer_en_spr, crtc_layer_en_text,
+                           crtc_layer_en_fg, crtc_layer_en_mg, crtc_layer_en_bg};
+ 
+@@ -306,6 +309,7 @@
+ 	.crtc_addr      (crtc_addr),
+ 	.crtc_rdata     (crtc_rdata),
+ 	.gfx_bank       (gfx_bank),
++	.ctrl_c0100     (ctrl_c0100),
+ 	.snd_cs         (snd_cs),
+ 	.snd_wr         (snd_wr),
+ 	.snd_rd         (snd_rd),
+--- a/rtl/SkySmasher/SkySmasher_maincpu_map.sv
++++ b/rtl/SkySmasher/SkySmasher_maincpu_map.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-SkySmasher_20261212): board flip made to work, CW text position fixed
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ /*  This file is part of SkySmasher_MiSTer.
+ 
+@@ -95,6 +96,8 @@
+ 	input  wire [15:0] crtc_rdata,
+ 	// GFX bank register
+ 	output reg  [15:0] gfx_bank,
++	// 0C0100 control word (bit 15 low = flip screen)
++	output reg  [15:0] ctrl_c0100,
+ 	// Sound comm (Seibu COP)
+ 	output wire        snd_cs,
+ 	output wire        snd_wr,
+@@ -166,6 +169,14 @@
+ 		else if (is_gfxbank & write) gfx_bank <= bus_wdata[0] ? 16'h1000 : 16'h0000;
+ 	end
+ 
++	// ─── 0C0100 control word ────────────────────────────────────────────────
++	// Written once at boot: C100 normally, 0100 with DIP SW1:8 on.
++	wire is_c0100 = bus_active && (bus_addr[23:1] == 23'h060080);
++	always @(posedge clk) begin
++		if (reset)                ctrl_c0100 <= 16'hC100;
++		else if (is_c0100 & write) ctrl_c0100 <= bus_wdata;
++	end
++
+ 	// ─── FSM TXN per gestire latenza BRAM ───────────────────────────────────
+ 	// Pattern Darius: ogni accesso BRAM passa per IDLE → WAIT1 → DONE
+ 	// in modo che bus_busy stia high per 1 ciclo dopo address valid, dando
+--- a/rtl/SkySmasher/SkySmasher_sprite_renderer.sv
++++ b/rtl/SkySmasher/SkySmasher_sprite_renderer.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-SkySmasher_20261212): board flip made to work, CW text position fixed
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ /*  This file is part of SkySmasher_MiSTer.
+ 
+@@ -517,7 +518,7 @@
+ 	wire  [1:0] read_pri   = read_data[7:6];
+ 	wire  [5:0] read_color = read_data[13:8];
+ 
+-	wire pixel_active = de & layer_en & (hpos < 10'd256) & (read_pen != 4'd15);
++	wire pixel_active = de & layer_en & ((hpos < 10'd256) | (hpos >= 10'd1022)) & (read_pen != 4'd15);
+ 	assign opaque    = pixel_active;
+ 	assign pen_index = pixel_active ? {1'b0, read_color, read_pen} : 11'd0;
+ 	assign pri_code  = pixel_active ? read_pri : 2'd0;
+--- a/rtl/SkySmasher/SkySmasher_tile_layer.sv
++++ b/rtl/SkySmasher/SkySmasher_tile_layer.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-SkySmasher_20261212): board flip made to work, CW text position fixed
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ /*  This file is part of SkySmasher_MiSTer.
+ 
+@@ -341,7 +342,7 @@
+ 	wire        read_transp = read_data[7];
+ 	wire  [3:0] read_pen   = read_data[3:0];
+ 
+-	wire pixel_active = de & layer_en & (hpos < 10'd256) & ~read_transp;
++	wire pixel_active = de & layer_en & ((hpos < 10'd256) | (hpos >= 10'd1022)) & ~read_transp;
+ 	assign opaque    = pixel_active;
+ 	assign pen_index = pixel_active ? (COLOR_BASE + {3'd0, read_color, read_pen}) : 11'd0;
+ 

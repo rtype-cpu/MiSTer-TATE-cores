@@ -1,0 +1,160 @@
+--- a/Arcade-CrazyKong.sv
++++ b/Arcade-CrazyKong.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-CrazyKong_20261211): board flip latches wired, XOR new OSD Flip Screen
+ //============================================================================
+ //  Arcade: Crazy Kong
+ //
+@@ -201,6 +202,7 @@
+ 	"O89,Lives,3,4,5,6;",
+ 	"OAB,Bonus Life,7k,10k,15k,20k;",
+ 	"OC,Cabinet,Upright,Cocktail;",
++	"OD,Flip Screen,Off,On;",
+ 	"-;",
+ 	"R0,Reset;",
+ 	"J1,Jump,Start 1P,Start 2p,Coin;",
+@@ -209,7 +211,7 @@
+ };
+ 
+ ////////////////////   CLOCKS   ///////////////////
+-wire [7:0] m_dip = {status[12],3'b0,status[11:10],status[9:8]};
++wire [7:0] m_dip = {~status[12],3'b0,status[11:10],status[9:8]}; // DSW bit 7: 1 = Upright, 0 = Cocktail (MAME ckong; the game flips for player 2 only when 0)
+ wire clk_sys;
+ wire pll_locked;
+ 
+@@ -302,6 +304,28 @@
+         ce_pix <= !div;
+ end
+ 
++// Board flip X (LS259 Q1 at A001, XOR OSD Flip Screen): show each line reversed, one line later.
++// The core renders the matching source row (see ckong.vhd), so flip X + Y is an exact 180.
++wire flip_x;
++reg  [7:0] lrev[0:511];
++reg  [7:0] lrev_q;
++reg  [7:0] lrev_x;
++reg        lrev_bank, lrev_hbl;
++always @(posedge clk_48) begin
++        lrev_q <= lrev[{~lrev_bank, ~lrev_x}];
++        if (ce_pix) begin
++                lrev_hbl <= hblank;
++                if (hblank & ~lrev_hbl) begin
++                        lrev_bank <= ~lrev_bank;
++                        lrev_x    <= 8'd0;
++                end
++                else if (~hblank) begin
++                        lrev[{lrev_bank, lrev_x}] <= {r,g,b};
++                        lrev_x <= lrev_x + 1'd1;
++                end
++        end
++end
++
+ wire rotate_ccw = 0;
+ 
+ wire flip = 0;
+@@ -315,7 +339,7 @@
+ 
+         .clk_video(clk_48),
+ 
+-        .RGB_in({r,g,b}),
++        .RGB_in(flip_x ? lrev_q : {r,g,b}),
+         .HBlank(hblank),
+         .VBlank(vblank),
+         .HSync(~hs),
+@@ -351,6 +375,8 @@
+ 	.joy_pcfrldu({m_coin,m_start1,m_fire,m_right,m_left,m_down,m_up}),
+ 	.joy_pcfrldu2({m_coin,m_start2,m_fire_2,m_right_2,m_left_2,m_down_2,m_up_2}),
+ 	.dip_sw(m_dip),
++	.osd_flip(status[13]),
++	.flip_x_o(flip_x),
+ 	.sound_string(audio)
+ );
+ 
+--- a/rtl/ckong.vhd
++++ b/rtl/ckong.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-11 for MiSTer-TATE (RT-CrazyKong_20261211): board flip latches wired, XOR new OSD Flip Screen
+ ---------------------------------------------------------------------------------
+ -- Crazy kong (Falcon) - Dar - Feb 2014
+ -- See README for explanation about sram loading or vhdl rom files.
+@@ -21,6 +22,8 @@
+   vce          : out std_logic;
+   
+   dip_sw  : in std_logic_vector(7 downto 0);
++  osd_flip : in std_logic;  -- OSD "Flip Screen": XORed into the board flip latches (A001/A002)
++  flip_x_o : out std_logic; -- board flip X after the OSD XOR (line reversal is done in the top level)
+   joy_pcfrldu  : in std_logic_vector(6 downto 0);
+   joy_pcfrldu2  : in std_logic_vector(6 downto 0);
+   sound_string : out std_logic_vector(15 downto 0);
+@@ -44,6 +47,14 @@
+ signal sprite     : std_logic_vector(2 downto 0);
+ signal x_tile     : std_logic_vector(4 downto 0);
+ signal y_tile     : std_logic_vector(4 downto 0);
++signal y_tile_raw : std_logic_vector(4 downto 0);
++signal y_pixel_raw: std_logic_vector(2 downto 0);
++signal y_raw      : std_logic_vector(7 downto 0);
++signal y_flip     : std_logic_vector(7 downto 0);
++signal flip_x     : std_logic := '1'; -- LS259 Q1; the game writes 1 for normal play (MAME ckong: P1 = 1, cocktail P2 = 0)
++signal flip_y     : std_logic := '1'; -- LS259 Q2; same polarity as Q1
++signal flip_x_eff : std_logic;
++signal flip_y_eff : std_logic;
+ signal x_pixel    : std_logic_vector(2 downto 0);
+ signal y_pixel    : std_logic_vector(2 downto 0);
+ signal y_line     : std_logic_vector(7 downto 0);
+@@ -159,6 +170,22 @@
+ player2 <= ( joy_pcfrldu2(3) & joy_pcfrldu2(2) & joy_pcfrldu2(1) & joy_pcfrldu2(0) & joy_pcfrldu2(4) & "000" );
+ coins   <= not( "0000" & joy_pcfrldu2(5) & joy_pcfrldu(5) & joy_pcfrldu(6) & joy_pcfrldu2(6));
+ 
++-----------------------------------------------------------------------
++-- board flip screen
++-- flip Y: render source row 255-y. flip X: the top level shows each line
++-- reversed one line later, so then render row 254-y (shown on line y+1).
++-----------------------------------------------------------------------
++flip_x_eff <= (not flip_x) xor osd_flip; -- latch 1 = normal picture (the stock core's fixed output)
++flip_y_eff <= (not flip_y) xor osd_flip;
++flip_x_o   <= flip_x_eff;
++y_raw      <= y_tile_raw & y_pixel_raw;
++y_flip     <= y_raw                                                   when flip_y_eff = '0' and flip_x_eff = '0' else
++              std_logic_vector(unsigned(y_raw) + 1)                   when flip_y_eff = '0' else
++              not y_raw                                               when flip_x_eff = '0' else
++              not std_logic_vector(unsigned(y_raw) + 1);
++y_tile     <= y_flip(7 downto 3);
++y_pixel    <= y_flip(2 downto 0);
++
+ -----------------------
+ -- cpu write addressing
+ -----------------------
+@@ -175,6 +202,13 @@
+ 		if cpu_addr(2 downto 0) = "000" and reg4_we_n = '0' then
+ 			raz_int_n <= cpu_data(0);
+ 		end if;
++		-- LS259 main latch Q1/Q2: board flip screen X/Y (MAME cclimber.cpp flip_screen_x_w/flip_screen_y_w)
++		if cpu_addr(2 downto 0) = "001" and reg4_we_n = '0' then
++			flip_x <= cpu_data(0);
++		end if;
++		if cpu_addr(2 downto 0) = "010" and reg4_we_n = '0' then
++			flip_y <= cpu_data(0);
++		end if;
+ end if;
+ end process;
+ 
+@@ -187,7 +221,7 @@
+ 		cpu_int_n <= '1';
+ 	else
+ 		if rising_edge(clock_12mhz) then
+-			if y_tile = "11100" and y_pixel = "000" then
++			if y_tile_raw = "11100" and y_pixel_raw = "000" then
+ 				cpu_int_n <= '0';
+ 			end if;
+ 		end if;
+@@ -548,9 +582,9 @@
+ 	is_sprite  => is_sprite,
+ 	sprite     => sprite,
+ 	x_tile     => x_tile,
+-	y_tile     => y_tile,
++	y_tile     => y_tile_raw,
+ 	x_pixel    => x_pixel,
+-	y_pixel    => y_pixel,
++	y_pixel    => y_pixel_raw,
+ 	
+ 	cpu_clock  => cpu_clock
+ );

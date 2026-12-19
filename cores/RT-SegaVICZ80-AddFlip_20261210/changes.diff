@@ -1,0 +1,88 @@
+--- a/src/Arcade-SegaVICZ80.sv
++++ b/src/Arcade-SegaVICZ80.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-SegaVICZ80-AddFlip_20261210): added flip: video RAM read mirrored, no buffer
+ /*============================================================================
+ 	FPGA implementation of Z80-based 'VIC' era arcade hardware by Gremlin Industries/Sega Enterprises
+ 
+@@ -208,6 +209,7 @@
+ 	"O35,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",  
+ 	"O89,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+ 	"H1H0O2,Orientation,Vert,Horz;",
++	"O6,Flip 180 (added),Off,On;",
+ 	"OGJ,Analog Video H-Pos,0,-1,-2,-3,-4,-5,-6,-7,8,7,6,5,4,3,2,1;",
+ 	"OKN,Analog Video V-Pos,0,-1,-2,-3,-4,-5,-6,-7,8,7,6,5,4,3,2,1;",
+ 	"-;",
+@@ -677,6 +679,7 @@
+ 	.reset(reset),
+ 	.pause(pause_cpu),
+ 	.game_mode(game_mode),
++	.flip_screen(status[6]),
+ 	.ce_pix(ce_pix),
+ 	.rgb(video_rgb),
+ 	.in_p1(IN_P1),
+--- a/src/README.MD
++++ b/src/README.MD
+@@ -71,3 +71,5 @@
+ /_Arcade/cores/<game rbf>.rbf
+ /games/mame/<mame rom>.zip
+ /games/hbmame/<hbmame rom>.zip
++
++Added feature: 180° screen flip for rotated cabinets. The original board has no screen flip.
+--- a/src/rtl/system.v
++++ b/src/rtl/system.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-SegaVICZ80-AddFlip_20261210): added flip: video RAM read mirrored, no buffer
+ /*============================================================================
+ 	VIC arcade hardware by Gremlin Industries for MiSTer - Main system
+ 
+@@ -26,6 +27,7 @@
+ 	input clk_sfx,
+ 	input reset /*verilator public_flat*/,
+ 	input [4:0] game_mode,
++	input flip_screen, // Added: 180 degree screen flip (video RAM read mirror only)
+ 	input pause,
+ 	input coin,
+ 	input dual_game_toggle,
+@@ -566,8 +568,15 @@
+ // - Still not entirely sure why this is necessary - something to do with chain of async RAM modules in original board?
+ wire [8:0] vcnt_fixed = vcnt - 9'd1;
+ 
++// Added: 180 degree screen flip. Only the video RAM read address and pixel order are mirrored,
++// CPU-visible timing (hcnt/vcnt) is untouched. Visible area is 32 x 28 cells (256 x 224).
++// - vline: display line within the 224 line area (row 27-row, char line 7-line when flipped)
++// - first column fetched during hblank is 31 instead of 0, lookahead is col-1 instead of col+1
++wire [7:0] vline = flip_screen ? (8'd223 - vcnt_fixed[7:0]) : vcnt_fixed[7:0];
++wire [4:0] hcol_flip = 5'd30 - hcnt[7:3];
++
+ // Select 'character' index (flipped)
+-wire [2:0] char_index = (3'd7 - (hcnt[2:0]));
++wire [2:0] char_index = flip_screen ? hcnt[2:0] : (3'd7 - (hcnt[2:0]));
+ 
+ always @(posedge clk)
+ begin
+@@ -587,7 +596,14 @@
+ 		end
+ 		3'b010: // Use video H/V signals for RAM access (to read character code for display)
+ 		begin
+-			if(hcnt >= 9'h100)
++			if(flip_screen)
++			begin
++				if(hcnt >= 9'h100)
++					ram_addr <= { 2'b0, vline[7:3], 5'd31 };
++				else
++					ram_addr <= { 2'b0, vline[7:3], hcol_flip };
++			end
++			else if(hcnt >= 9'h100)
+ 			begin
+ 				ram_addr <= { 2'b0, vcnt_fixed[7:3], 5'd0 };
+ 			end
+@@ -599,7 +615,7 @@
+ 		3'b100:
+ 		begin // Use selected character code and vertical line within current cell for RAM access (to read pixel data)
+ 			char_code = ram_data_out;
+-			ram_addr <= { 1'b1, char_code, vcnt_fixed[2:0] };
++			ram_addr <= { 1'b1, char_code, vline[2:0] };
+ 		end
+ 		default:
+ 		begin 

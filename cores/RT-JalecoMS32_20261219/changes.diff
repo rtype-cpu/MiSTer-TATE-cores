@@ -1,0 +1,266 @@
+--- a/rtl/cpu/v60/s32_v60.sv
++++ b/rtl/cpu/v60/s32_v60.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-19 for MiSTer-TATE (RT-JalecoMS32_20261219): V60 ROTC write fix + Flip Screen implemented
+ //============================================================================
+ //  MODIFIED for Arcade-JalecoMS32_MiSTer (GPLv3 section 5(a) notice).
+ //  Imported from https://github.com/meathax/s32 at commit 3bce67e, GPLv3.
+@@ -2353,7 +2354,10 @@
+             set_zs(rotc_val, d2l);
+             f_ov <= 0;
+             wb_op2(rotc_val, d2l);
+-            if (st == S_ROTC) st <= S_NEXT;  // wb_op2 may set S_WB_MEM
++            // wb_op2 sets S_WB_MEM for a memory op2; `st` here is still
++            // S_ROTC, so test the operand, not the state, or the write is
++            // left outstanding and the next data read takes its ack.
++            if (flag2) st <= S_NEXT;
+         end
+         else if (rotc_cnt > 0) begin
+             logic [1:0] d2l;
+--- a/releases/Desert War - Wangan Sensou (ver 1.0).mra
++++ b/releases/Desert War - Wangan Sensou (ver 1.0).mra
+@@ -12,7 +12,7 @@
+   <rotation>vertical (ccw)</rotation>
+   <buttons names="Attach (Rescue),Take Off/Landing,-,-,-,Start,Coin,Pause,Service,Test" default="A,B,Start,Select,L"/>
+   <switches default="FF,FF,6F,FF" base="0">
+-    <!-- not implemented. <dip name="Flip Screen" bits="0" ids="On,Off"/> -->
++    <dip name="Flip Screen" bits="0" ids="On,Off"/>
+     <dip name="Demo Sounds" bits="1" ids="Off,On"/>
+     <dip name="Armors" bits="4,5" ids="-,2,4,3"/>
+     <dip name="Difficulty" bits="6,7" ids="Easy,Hard,Hardest,Normal"/>
+--- a/releases/The Game Paradise - Master of Shooting! (ver 1.0).mra
++++ b/releases/The Game Paradise - Master of Shooting! (ver 1.0).mra
+@@ -12,7 +12,7 @@
+   <rotation>vertical (ccw)</rotation>
+   <buttons names="Shot,Bomb,-,-,-,Start,Coin,Pause,Service,Test" default="A,B,Start,Select,L"/>
+   <switches default="FF,FF,7F,FF" base="0">
+-    <!-- not implemented. <dip name="Flip Screen" bits="0" ids="On,Off"/> -->
++    <dip name="Flip Screen" bits="0" ids="On,Off"/>
+     <dip name="Demo Sounds" bits="1" ids="Off,On"/>
+     <dip name="Lives" bits="4,5" ids="1,4,5,3"/>
+     <dip name="Difficulty" bits="6,7" ids="Easy,Hard,Hardest,Normal"/>
+--- a/rtl/cpu/ms32_cpu_sys.sv
++++ b/rtl/cpu/ms32_cpu_sys.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-19 for MiSTer-TATE (RT-JalecoMS32_20261219): V60 ROTC write fix + Flip Screen implemented
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ //
+ // The MS32 main CPU and its memory map: the vendored V70 (s32_v60, IS_V70)
+@@ -57,6 +58,8 @@
+ 	output logic        vreg_we,
+ 	output logic [11:0] vreg_off,
+ 	output logic [15:0] vreg_data,
++	// clk_sys: control (0xFCE00000) bit 1, the games' Flip Screen, as a level
++	output logic        flip_screen,
+ 
+ 	// clk_sys: CRTC events
+ 	input  logic        vblank_ev,
+@@ -589,6 +592,19 @@
+ 		.irq_n(irq_n), .irq_vector(irq_vector)
+ 	);
+ 
++	// Flip Screen: latched here on every write to control, as the register
++	// itself is, and crossed as a level. A game that writes control once
++	// (gametngk: twice in its first 175 frames) must not depend on that one
++	// write surviving the pulse mailbox below.
++	logic       flip_cpu;
++	logic [1:0] flip_sy;
++	always_ff @(posedge clk_cpu) begin
++		if (rst) flip_cpu <= 1'b0;
++		else if (wr && is_regs && a[11:0] == 12'h000 && m_be[0]) flip_cpu <= m_wdata[1];
++	end
++	always_ff @(posedge clk_sys) flip_sy <= {flip_sy[0], flip_cpu};
++	assign flip_screen = flip_sy[1];
++
+ 	logic [27:0] vreg_pay;
+ 	ms32_cdc_mailbox #(.W(28)) u_vreg (
+ 		.clk_s(clk_cpu), .s_pulse(reg_wr), .s_data({a[11:0], m_wdata[15:0]}),
+--- a/rtl/ms32_core.sv
++++ b/rtl/ms32_core.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-19 for MiSTer-TATE (RT-JalecoMS32_20261219): V60 ROTC write fix + Flip Screen implemented
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ //
+ // The MS32 board without the MiSTer framework: ms32_cpu_sys (V70, memory
+@@ -99,6 +100,7 @@
+ 	logic        vreg_we;
+ 	logic [11:0] vreg_off;
+ 	logic [15:0] vreg_data;
++	logic        flip_screen;
+ 	logic        field_ev;
+ 	logic [15:0] vram_wdata;
+ 	logic [12:0] txram_addr, bgram_addr, priram_addr;
+@@ -132,7 +134,7 @@
+ 		.dbg_road_over(dbg_road_over), .dbg_road_vw(dbg_road_vw), .dbg_road_lw(dbg_road_lw),
+ 		.dbg_fpu_max(dbg_fpu_max), .dbg_fpu_runs(dbg_fpu_runs),
+ 		.nv_addr(nv_addr), .nv_rdata(nv_rdata), .nv_written(nv_written),
+-		.vreg_we(vreg_we), .vreg_off(vreg_off), .vreg_data(vreg_data),
++		.vreg_we(vreg_we), .vreg_off(vreg_off), .vreg_data(vreg_data), .flip_screen(flip_screen),
+ 		.vblank_ev(vblank_ev), .field_ev(field_ev),
+ 		.snd_cmd_we(snd_cmd_we), .snd_cmd_data(snd_cmd_data),
+ 		.snd_tomain_we(snd_tomain_we), .snd_tomain_data(snd_tomain_data),
+@@ -180,6 +182,7 @@
+ 		.ce_pix(ce_pix), .hblank(hblank), .vblank(vblank), .hsync(hsync), .vsync(vsync), .r(r), .g(g), .b(b),
+ 		.vblank_ev(vblank_ev), .field_ev(field_ev), .timer_enable(),
+ 		.dis_tx(dis_tx), .dis_bg(dis_bg), .dis_roz(dis_roz), .dis_spr(dis_spr), .dis_road(dis_road),
++		.flip_screen(flip_screen),
+ 		.tx_overrun(tx_overrun), .bg_overrun(bg_overrun), .roz_overrun(roz_overrun), .road_overrun(road_overrun), .dbg_road_lines(dbg_road_lines), .dbg_road_pens(dbg_road_pens),
+ 		.dbg_mem_en(dbg_mem_en && !dbg_mem_reg[3]), .dbg_mem_reg(dbg_mem_reg[2:0]), .dbg_mem_addr(dbg_mem_addr), .dbg_mem_data(dbg_vid_data),
+ 		.spr_overrun(spr_overrun),
+--- a/rtl/video/ms32_sprite_fb.sv
++++ b/rtl/video/ms32_sprite_fb.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-19 for MiSTer-TATE (RT-JalecoMS32_20261219): V60 ROTC write fix + Flip Screen implemented
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ //
+ // Sprite frame buffer: two 320x224x16-bit banks in the HPS DDR3 window
+@@ -46,6 +47,10 @@
+ 	input  logic        line_start,
+ 	input  logic [11:0] hcnt,
+ 	input  logic [11:0] vcnt_next2,
++	// Flip Screen: line vdisplay-1-y is fetched for line y, and read from its far end
++	input  logic        flip,
++	input  logic [11:0] hdisplay,
++	input  logic [11:0] vdisplay,
+ 	input  logic        fetch_line_active,
+ 
+ 	// from ms32_sprite
+@@ -285,7 +290,7 @@
+ 				rd_overrun_ev <= line_busy;
+ 				rd_overrun    <= rd_overrun | line_busy;
+ 				lb_bank       <= ~lb_bank;
+-				r_line        <= vcnt_next2[7:0];
++				r_line        <= flip ? (vdisplay[7:0] - 8'd1 - vcnt_next2[7:0]) : vcnt_next2[7:0];
+ 				r_word        <= 7'd0;
+ 				line_busy     <= fetch_line_active && (vcnt_next2 < 12'd224);
+ 				rstate        <= (fetch_line_active && (vcnt_next2 < 12'd224)) ? R_READ : R_IDLE;
+@@ -325,14 +330,15 @@
+ 	// 2 banks x 128 words x 64 bits, read as 16-bit pixels: word hcnt[8:2],
+ 	// lane hcnt[1:0]
+ 	logic [63:0] lb_q;
++	wire  [8:0]  rd_x = flip ? (hdisplay[8:0] - 9'd1 - hcnt[8:0]) : hcnt[8:0];
+ 	dpram #(.ADDR_WIDTH(8), .DATA_WIDTH(64)) u_lb (
+ 		.clk(clk),
+ 		.a_addr({lb_bank, lb_word}), .a_wel(lb_we), .a_weh(lb_we), .a_wdata(lb_data), .a_rdata(),
+-		.b_addr({~lb_bank, hcnt[8:2]}), .b_re(1'b1), .b_rdata(lb_q)
++		.b_addr({~lb_bank, rd_x[8:2]}), .b_re(1'b1), .b_rdata(lb_q)
+ 	);
+ 	// hcnt[1:0] one cycle late to match the read
+ 	logic [1:0] lane;
+-	always_ff @(posedge clk) lane <= hcnt[1:0];
++	always_ff @(posedge clk) lane <= rd_x[1:0];
+ 	assign pix = lb_q[16 * lane +: 16];
+ 
+ 	// ---------------------------------------------------------- statistics
+--- a/rtl/video/ms32_tilemap.sv
++++ b/rtl/video/ms32_tilemap.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-19 for MiSTer-TATE (RT-JalecoMS32_20261219): V60 ROTC write fix + Flip Screen implemented
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ //
+ // MS32 tilemap line engine -- one instance for TX (8x8 tiles, 64x64 map)
+@@ -54,6 +55,10 @@
+ 	input  logic [15:0] scrollx,
+ 	input  logic [15:0] scrolly,
+ 	input  logic        bgmode,       // BG only: 1 = 256x16 map
++	// Flip Screen (sysctrl control bit 1): the line's map row is scrolly - y
++	// rather than y + scrolly, and the line buffer is read from its far end.
++	// scrollx is then the map x of the buffer's first dot (the screen's last).
++	input  logic        flip,
+ 
+ 	// VRAM read port: u16 index, one-cycle synchronous read (dpram port B)
+ 	output logic [12:0] vram_addr,
+@@ -126,7 +131,7 @@
+ 				rom_req_r     <= 1'b0;
+ 				bgmode_l      <= bgmode;
+ 				sx            <= scrollx;                         // tile 0 at screen x = -(scrollx mod T)
+-				sy            <= scrolly + {4'd0, vcnt_next2};
++				sy            <= flip ? (scrolly - {4'd0, vcnt_next2}) : (scrolly + {4'd0, vcnt_next2});
+ 				tiles_left    <= 6'(NTILES);
+ 				line_busy     <= fetch_line_active;
+ 				state         <= fetch_line_active ? S_VR0 : S_IDLE;
+@@ -189,6 +194,7 @@
+ 	// ---------------------------------------------------------- line buffer
+ 	// 2 banks x 512 x 12 bits: {colour, pen}
+ 	logic [11:0] rd_q;
++	wire  [8:0]  rd_x = flip ? (hdisplay[8:0] - 9'd1 - hcnt[8:0]) : hcnt[8:0];
+ 	dpram #(.ADDR_WIDTH(10), .DATA_WIDTH(12)) u_buf (
+ 		.clk(clk),
+ 		.a_addr({fetch_bank, wr_x[8:0]}),
+@@ -196,7 +202,7 @@
+ 		.a_weh(wr_en),
+ 		.a_wdata({tcol, wr_pen}),
+ 		.a_rdata(),
+-		.b_addr({~fetch_bank, hcnt[8:0]}),
++		.b_addr({~fetch_bank, rd_x}),
+ 		.b_re(1'b1), .b_rdata(rd_q)
+ 	);
+ 
+--- a/rtl/video/ms32_video.sv
++++ b/rtl/video/ms32_video.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-19 for MiSTer-TATE (RT-JalecoMS32_20261219): V60 ROTC write fix + Flip Screen implemented
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ //
+ // The MS32 video path: CRTC, TX/BG/ROZ line engines, object RAM with its
+@@ -93,6 +94,8 @@
+ 
+ 	// OSD
+ 	input  logic        dis_tx, dis_bg, dis_roz, dis_spr, dis_road,
++	// sysctrl control bit 1, the games' Flip Screen (ms32_cpu_sys keeps it)
++	input  logic        flip_screen,
+ 
+ 	// debug
+ 	output logic        tx_overrun, bg_overrun, roz_overrun, spr_overrun, fb_overrun, bad_primask,
+@@ -151,6 +154,7 @@
+ 	// ------------------------------------------------------------------ CRTC
+ 	logic [11:0] hcnt, vcnt, vcnt_next, vcnt_next2, hdisplay, vdisplay;
+ 	logic        h_active, v_active, line_start;
++	wire         flip = flip_screen;
+ `ifdef F1SUPERB
+ 	localparam bit FIELD_LAST_ACTIVE = 1'b1;   // ms32_crtc: MAME's set_field_irq_last_active_line
+ `else
+@@ -227,10 +231,25 @@
+ 	logic [3:0] tx_col, bg_col, roz_col;
+ 	logic       tx_op, bg_op, roz_op;
+ 
++	// Flip Screen. With the flip bit set the games leave scroll[0] and [3]
++	// alone and write the screen origin to scroll[1] and [4] instead: desertwr
++	// keeps [1] = 0xFF57 and [4] = 0xDF (223) in both modes, gametngk moves
++	// its Y from [3] to [4] when flipped. So [1]/[4] are taken as the flipped
++	// origin: map x = [1] + [2] - const - x, map y = [4] + [5] - y, the const
++	// mirroring the unflipped one (desertwr's TX then lines up exactly).
++	// The ROZ layer is NOT flipped: desertwr flips it itself (start 0x140,0xE0,
++	// increments -1.0). Sprites are flipped where the frame buffer is read
++	// (the games write the same sprite list either way).
++	wire [15:0] hlast = {4'd0, hdisplay} - 16'd1;
++	wire [15:0] tx_sx = flip ? (tx_scroll[1] + tx_scroll[2] - 16'h18 - hlast) : (tx_scroll[0] + tx_scroll[2] + 16'h18);
++	wire [15:0] tx_sy = flip ? (tx_scroll[4] + tx_scroll[5]) : (tx_scroll[3] + tx_scroll[5]);
++	wire [15:0] bg_sx = flip ? (bg_scroll[1] + bg_scroll[2] - 16'h10 - hlast) : (bg_scroll[0] + bg_scroll[2] + 16'h10);
++	wire [15:0] bg_sy = flip ? (bg_scroll[4] + bg_scroll[5]) : (bg_scroll[3] + bg_scroll[5]);
++
+ 	ms32_tilemap #(.TILE_16(1'b0)) u_tx (
+ 		.clk(clk), .reset(reset),
+ 		.line_start(line_start), .hcnt(hcnt), .vcnt_next2(vcnt_next2), .fetch_line_active(fetch_active), .hdisplay(hdisplay),
+-		.scrollx(tx_scroll[0] + tx_scroll[2] + 16'h18), .scrolly(tx_scroll[3] + tx_scroll[5]), .bgmode(1'b0),
++		.scrollx(tx_sx), .scrolly(tx_sy), .bgmode(1'b0), .flip(flip),
+ 		.vram_addr(tx_va), .vram_data(tx_vd),
+ 		.rom_req(tx_rom_req), .rom_addr(tx_rom_addr), .rom_valid(tx_rom_valid), .rom_data(tx_rom_data),
+ 		.pen(tx_pen), .colour(tx_col), .opaque(tx_op), .fetch_overrun(tx_overrun), .overrun_ev()
+@@ -238,7 +257,7 @@
+ 	ms32_tilemap #(.TILE_16(1'b1)) u_bg (
+ 		.clk(clk), .reset(reset),
+ 		.line_start(line_start), .hcnt(hcnt), .vcnt_next2(vcnt_next2), .fetch_line_active(fetch_active), .hdisplay(hdisplay),
+-		.scrollx(bg_scroll[0] + bg_scroll[2] + 16'h10), .scrolly(bg_scroll[3] + bg_scroll[5]), .bgmode(bgmode),
++		.scrollx(bg_sx), .scrolly(bg_sy), .bgmode(bgmode), .flip(flip),
+ 		.vram_addr(bg_va), .vram_data(bg_vd),
+ 		.rom_req(bg_rom_req), .rom_addr(bg_rom_addr), .rom_valid(bg_rom_valid), .rom_data(bg_rom_data),
+ 		.pen(bg_pen), .colour(bg_col), .opaque(bg_op), .fetch_overrun(bg_overrun), .overrun_ev()
+@@ -403,6 +422,7 @@
+ 	ms32_sprite_fb #(.BASE(FB_BASE)) u_fb (
+ 		.clk(clk), .reset(reset),
+ 		.frame_start(vblank_ev), .line_start(line_start), .hcnt(hcnt), .vcnt_next2(vcnt_next2), .fetch_line_active(fetch_active),
++		.flip(flip), .hdisplay(hdisplay), .vdisplay(vdisplay),
+ 		.fb_we(fb_we), .fb_x(fb_x), .fb_y(fb_y), .fb_data(fb_data), .fb_ready(fb_ready), .flush(spr_done),
+ 		.pix(spr_pix),
+ 		.j_req(j_req), .j_we(j_we), .j_addr(j_addr), .j_din(j_din), .j_beat(j_beat), .j_dout(j_dout), .j_done(j_done),

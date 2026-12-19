@@ -1,0 +1,97 @@
+--- a/frz/Arcade-freeze.sv
++++ b/frz/Arcade-freeze.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-freeze_20261210): OSD Flip Screen drives the board's own flip latch outputs
+ //============================================================================
+ //
+ //  This program is free software; you can redistribute it and/or modify it
+@@ -216,6 +217,7 @@
+ 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+ 	"OFH,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+   "O5,Orientation,Vert,Horz;",
++  "O6,Flip Screen,Off,On;",
+   "-;",
+   "DIP;",
+   "-;",
+@@ -387,6 +389,7 @@
+   .p3             ( p3               ),
+   .dsw1           ( sw[0]            ),
+   .dsw2           ( sw[1]            ),
++  .osd_flip       ( status[6]        ),
+ 	// .encryption     ( encryption       ),
+   .ioctl_download ( core_download    ),
+   .ioctl_addr     ( ioctl_addr       ),
+--- a/frz/rtl/core.v
++++ b/frz/rtl/core.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-freeze_20261210): OSD Flip Screen drives the board's own flip latch outputs
+ 
+ module core(
+   input reset,
+@@ -5,6 +6,7 @@
+ 
+   input [7:0] dsw1,
+   input [7:0] dsw2,
++  input       osd_flip,
+ 
+   input [7:0] p0,
+   input [7:0] p1,
+@@ -289,6 +291,7 @@
+   .mcpu_vram_en  ( mcpu_vram_en  ),
+   .mcpu_cram_en  ( mcpu_cram_en  ),
+   .mcpu_flip_en  ( mcpu_flip_en  ),
++  .osd_flip      ( osd_flip      ),
+ 
+   .char_rom_addr  ( char_rom_addr  ),
+   .char_data1     ( char_data1     ),
+--- a/frz/rtl/video/video.v
++++ b/frz/rtl/video/video.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-freeze_20261210): OSD Flip Screen drives the board's own flip latch outputs
+ 
+ module video(
+ 
+@@ -19,6 +20,7 @@
+   input             mcpu_vram_en,
+   input             mcpu_cram_en,
+   input             mcpu_flip_en,
++  input             osd_flip,
+ 
+   output      [7:0] mcpu_vdata,
+ 
+@@ -36,21 +38,26 @@
+ 
+ );
+ 
+-reg vflip;
+-reg hflip;
++reg vflip_r;
++reg hflip_r;
+ 
+ always @(posedge clk_sys) begin
+   if (mcpu_flip_en) begin
+     if (mcpu_ab[0]) begin // flip set
+-      vflip <= 1'b1;
+-      hflip <= 1'b0;
++      vflip_r <= 1'b1;
++      hflip_r <= 1'b0;
+     end
+     else begin // flip clear
+-      vflip <= 1'b0;
+-      hflip <= 1'b1;
+-    end
+-  end
+-end
++      vflip_r <= 1'b0;
++      hflip_r <= 1'b1;
++    end
++  end
++end
++
++// OSD Flip Screen toggles the board's B506/B507 flip latch outputs
++// (the same 180 degree flip the game uses for cocktail player 2)
++wire vflip = vflip_r ^ osd_flip;
++wire hflip = hflip_r ^ osd_flip;
+ 
+ wire [8:0] hc;
+ wire [8:0] vc;

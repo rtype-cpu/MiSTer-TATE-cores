@@ -1,0 +1,41 @@
+--- a/cores/ttnose/hdl/jtttnose_obj.v
++++ b/cores/ttnose/hdl/jtttnose_obj.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-14 for MiSTer-TATE (RT-jtttnose_20261214): flipped text mirrored around the visible width, 8-line offset negated
+ /* SPDX-FileCopyrightText: 2026 Andrea Bogazzi
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 01-11-2026 */
+@@ -28,7 +29,7 @@
+ reg draw, hs_l;
+ wire busy;
+ wire [15:0] sx = flip ? 16'd305-xpos_raw : xpos_raw+16'd3;
+-wire [15:0] sy = flip ? 16'd217+ypos+YOFFSET[15:0] : 16'd1-ypos-YOFFSET[15:0];
++wire [15:0] sy = flip ? 16'd217+ypos-YOFFSET[15:0] : 16'd1-ypos-YOFFSET[15:0];
+ wire [15:0] row = {7'd0,line_y}-sy;
+ wire [4:0] yrow = row[4:0] ^ {5{attr[11]^flip}};
+ wire [18:2] raw_addr;
+--- a/cores/ttnose/hdl/jtttnose_scr.v
++++ b/cores/ttnose/hdl/jtttnose_scr.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-14 for MiSTer-TATE (RT-jtttnose_20261214): flipped text mirrored around the visible width, 8-line offset negated
+ /* SPDX-FileCopyrightText: 2026 Andrea Bogazzi
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 01-11-2026 */
+@@ -19,7 +20,7 @@
+ );
+ 
+ wire [31:0] planes;
+-wire [7:0] scroll_y = YOFFSET[7:0] - (flip ? 8'd8 : 8'd0);
++wire [7:0] scroll_y = flip ? 8'd0-YOFFSET[7:0]-8'd8 : YOFFSET[7:0];
+ wire [14:0] code = {bank,ram_data[12:0]};
+ wire [6:0] pal = {pal_bank ? 3'd7 : 3'd3,1'b0,ram_data[15:13]};
+ genvar p, x;
+@@ -51,7 +52,7 @@
+     .hdump     ( hdump               ),
+     .blankn    ( en                  ),
+     .flip      ( flip                ),
+-    .scrx      ( 9'd9                ),
++    .scrx      ( flip ? 9'd311 : 9'd9 ),
+     .scry      ( scroll_y            ),
+     .vram_addr ( ram_addr            ),
+     .code      ( code                ),

@@ -1,0 +1,97 @@
+--- a/robB/Arcade-Robotron.sv
++++ b/robB/Arcade-Robotron.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-10 for MiSTer-TATE (RT-Robotron_20261210): board screen-flip line driven from the OSD, pixel pair swapped while flipped
+ //============================================================================
+ //  Arcade: Robotron
+ //
+@@ -209,6 +210,7 @@
+ 	"-;",
+ 	"H0OGH,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+ 	"H1H0O2,Orientation,Vert,Horz;",
++	"O8,Flip Screen,Off,On;",
+ 	"O35,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+ 	"-;",
+ 	"h2O6,Fire,4-way,Move+Fire;",
+@@ -509,6 +511,7 @@
+ 
+ 	.blitter_sc2 ( blitter_sc2 ),
+ 	.sinistar    ( sinistar    ),
++	.osd_flip    ( status[8]   ),
+ 	.game        ( mod         ),
+ 	.ROM_BANK    ( rom_bank    ),
+ 	.JOY_X       ( amx         ),
+--- a/robB/rtl/williams_cpu.vhd
++++ b/robB/rtl/williams_cpu.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-10 for MiSTer-TATE (RT-Robotron_20261210): board screen-flip line driven from the OSD, pixel pair swapped while flipped
+ -----------------------------------------------------------------------
+ --
+ -- Copyright 2012 ShareBrained Technology, Inc.
+@@ -36,6 +37,7 @@
+ 		clock            : in    std_logic;
+ 		blitter_sc2      : in    std_logic;
+ 		sinistar         : in    std_logic;
++		osd_flip         : in    std_logic := '0';
+ 		blaster          : in    std_logic := '0';
+ 		blaster_stereo   : in    std_logic := '0';
+ 		BLASTER_FIRE     : in    std_logic := '1';
+@@ -197,6 +199,7 @@
+     
+     signal e_rom                    : std_logic := '0';
+     signal screen_control           : std_logic := '0';
++    signal screen_inv               : std_logic;
+     signal rom_bank_select          : std_logic_vector(3 downto 0) := (others => '0');
+     signal remap_select             : std_logic_vector(6 downto 0) := (others => '0');
+     signal video_control            : std_logic_vector(1 downto 0) := (others => '0');
+@@ -475,8 +478,11 @@
+ 
+     video_counter_value <= std_logic_vector(video_address(13 downto 8)) & "00";
+ 
+-    decoder_4_in <= screen_control & address(15 downto 8);
+-    decoder_6_in <= screen_control & std_logic_vector(video_address(13 downto 6));
++    -- Board screen inversion: the screen control latch (C900 bit 1) selects the
++    -- inverted halves of decoder PROMs 4 and 6. OSD Flip toggles the same input.
++    screen_inv   <= screen_control xor osd_flip;
++    decoder_4_in <= screen_inv & address(15 downto 8);
++    decoder_6_in <= screen_inv & std_logic_vector(video_address(13 downto 6));
+ 
+     video_visible <= unsigned(video_prom_address) >= 7 and unsigned(video_prom_address) <= 246 and
+         ((clock_12_phase(1) = '1' and video_address(5 downto 0) >= 3 and video_address(5 downto 0) <= 51) or
+@@ -550,7 +556,12 @@
+             if clock_12_phase( 1) = '1' or
+                clock_12_phase( 5) = '1' or
+                clock_12_phase( 9) = '1' then
+-                pixel_nibbles <= memory_data_in;
++                -- inverted screen: the two pixels in each byte come out in reverse order
++                if screen_inv = '1' then
++                    pixel_nibbles <= memory_data_in(3 downto 0) & memory_data_in(7 downto 4);
++                else
++                    pixel_nibbles <= memory_data_in;
++                end if;
+                 pixel_visible <= video_visible;
+ 
+                 if blaster = '1' then
+--- a/robB/rtl/williams_soc.vhd
++++ b/robB/rtl/williams_soc.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-10 for MiSTer-TATE (RT-Robotron_20261210): board screen-flip line driven from the OSD, pixel pair swapped while flipped
+ -----------------------------------------------------------------------
+ --
+ -- A SOC-like top-level for robotron-fpga
+@@ -48,6 +49,7 @@
+ 
+ 	blitter_sc2      : in    std_logic;
+ 	sinistar         : in    std_logic;
++	osd_flip         : in    std_logic := '0';
+ 	game             : in    std_logic_vector(7 downto 0);
+ 	ROM_BANK         : out   std_logic_vector(3 downto 0);
+ 	JOY_X            : in    std_logic_vector(3 downto 0);
+@@ -204,6 +206,7 @@
+ 	clock            => clock,
+ 	blitter_sc2      => cpu_sc2,
+ 	sinistar         => sinistar,
++	osd_flip         => osd_flip,
+ 	blaster          => blaster,
+ 	blaster_stereo   => blaster_stereo,
+ 	BLASTER_FIRE     => not BLASTER_BTN(0),

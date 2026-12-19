@@ -1,0 +1,105 @@
+--- a/gumbo/cfg/macros.def
++++ b/gumbo/cfg/macros.def
+@@ -8,6 +8,8 @@
+ JTFRAME_BUTTONS=3
+ JTFRAME_HEADER=4
+ JTFRAME_CREDITS
++# Added 180-degree flip (the board has none). Status bit 1 (O1), video page, default Off.
++CORE_OSD=P1O1,Flip 180 (added),Off,On;
+ 
+ # SDRAM layout (download offsets, after the 4-byte header)
+ OKI_START=0x080000
+--- a/gumbo/hdl/jtgumbo_game.v
++++ b/gumbo/hdl/jtgumbo_game.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-TomSVRGumbo-AddFlip_20261212): added flip: tile line and line buffer read mirrored, no buffer
+ /* SPDX-FileCopyrightText: 2026 Tom Sveen
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Min Corp. Gumbo / Miss Puzzle / Miss Bingo / Double Point on JTFRAME (Jose Tejada, jotego). Personal build. */
+@@ -14,6 +15,7 @@
+ reg         bgbig = 0, fgbig = 0;
+ wire        dbl = mapsel==2;
+ wire [ 7:0] p1, p2;
++reg         flip = 0;   // added: OSD "Flip 180 (added)" (status bit 1); the original board has no flip
+ 
+ assign dip_flip   = 1'b0;
+ assign debug_view = 8'd0;
+@@ -25,6 +27,7 @@
+     if( prog_addr[1:0]==0 ) mapsel <= prog_data[1:0];
+     if( prog_addr[1:0]==1 ) { fgbig, bgbig } <= prog_data[1:0];
+ end
++always @(posedge clk) flip <= status[1];
+ 
+ // Gumbo: coin, -, button 1 (also start), button 2, up, down, left, right
+ // Double Point: coin, button 1, button 2 (also start), button 3, up, down, left, right
+@@ -86,6 +89,7 @@
+     .gfx_en           ( gfx_en           ),
+     .bgbig            ( bgbig            ),
+     .fgbig            ( fgbig            ),
++    .flip             ( flip             ),
+     .bgram_video_addr ( bgram_video_addr ),
+     .bgram_video_dout ( bgram_video_dout ),
+     .fgram_video_addr ( fgram_video_addr ),
+--- a/gumbo/hdl/jtgumbo_tile.v
++++ b/gumbo/hdl/jtgumbo_tile.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-TomSVRGumbo-AddFlip_20261212): added flip: tile line and line buffer read mirrored, no buffer
+ /* SPDX-FileCopyrightText: 2026 Tom Sveen
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Gumbo tilemaps (MAME gumbo.cpp), no scroll, word = tile number, 8 bits per pixel (pen = byte):
+@@ -12,6 +13,7 @@
+     input              rst,
+     input              clk,
+     input              big,
++    input              flip,        // added 180-degree flip
+     input       [ 8:0] hdump,
+     input       [ 8:0] vrender,
+     input       [ 8:0] vdump,
+@@ -55,7 +57,7 @@
+     end else begin
+         case( st )
+             IDLE: if( start ) begin
+-                line <= vrender[7:0];
++                line <= flip ? ~vrender[7:0] : vrender[7:0];   // flip: visible lines 16-239 show 239-16
+                 lbuf <= vrender[0];
+                 col  <= 0;
+                 wcnt <= 0;
+@@ -107,7 +109,7 @@
+     .q0     (           ),
+     .clk1   ( clk       ),
+     .data1  ( 8'd0      ),
+-    .addr1  ( { vdump[0], hdump } ),
++    .addr1  ( { vdump[0], flip ? 9'd447 - hdump : hdump } ),  // flip: visible hdump 64-383 reads 383-64
+     .we1    ( 1'b0      ),
+     .q1     ( pxl       )
+ );
+--- a/gumbo/hdl/jtgumbo_video.v
++++ b/gumbo/hdl/jtgumbo_video.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-TomSVRGumbo-AddFlip_20261212): added flip: tile line and line buffer read mirrored, no buffer
+ /* SPDX-FileCopyrightText: 2026 Tom Sveen
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Gumbo video: 8 MHz pixel clock, 512x260 total (60 Hz), MAME visible area X 64-383, Y 16-239.
+@@ -9,6 +10,7 @@
+     input              pxl_cen,
+     input       [ 3:0] gfx_en,
+     input              bgbig, fgbig,
++    input              flip,        // added 180-degree flip (not on the original board)
+ 
+     output      [11:0] bgram_video_addr,
+     input       [15:0] bgram_video_dout,
+@@ -70,12 +72,12 @@
+ end
+ 
+ jtgumbo_tile #(.SMALL(0),.AW(21)) u_bg(
+-    .rst(rst), .clk(clk), .big(bgbig), .hdump(hdump), .vrender(vrender), .vdump(vdump),
++    .rst(rst), .clk(clk), .big(bgbig), .flip(flip), .hdump(hdump), .vrender(vrender), .vdump(vdump),
+     .vram_addr(bg_vaddr), .vram_dout(bgram_video_dout),
+     .rom_addr(bgt_addr), .rom_cs(bgt_cs), .rom_data(bgt_data), .rom_ok(bgt_ok), .pxl(bg) );
+ 
+ jtgumbo_tile #(.SMALL(1),.AW(19)) u_fg(
+-    .rst(rst), .clk(clk), .big(fgbig), .hdump(hdump), .vrender(vrender), .vdump(vdump),
++    .rst(rst), .clk(clk), .big(fgbig), .flip(flip), .hdump(hdump), .vrender(vrender), .vdump(vdump),
+     .vram_addr(fg_vaddr), .vram_dout(fgram_video_dout),
+     .rom_addr(fgt_addr), .rom_cs(fgt_cs), .rom_data(fgt_data), .rom_ok(fgt_ok), .pxl(fg) );
+ 

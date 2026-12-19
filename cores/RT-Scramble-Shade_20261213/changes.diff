@@ -1,0 +1,52 @@
+--- a/rtl/scramble_video.vhd
++++ b/rtl/scramble_video.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-13 for MiSTer-TATE (RT-Scramble-Shade_20261213): background shading follows the core's own Flip Vertical
+ --
+ -- A simulation model of Scramble hardware
+ -- Copyright (c) MikeJ - Feb 2007
+@@ -813,6 +814,7 @@
+     variable video : array_3x5;
+     variable bgc_dis: std_logic_vector(2 downto 0);
+     variable i_hcnt_adj: std_logic_vector(8 downto 0);
++    variable shade_on: std_logic;
+   begin
+     wait until rising_edge(CLK);
+     if (ENA = '1') then
+@@ -850,6 +852,18 @@
+       end if;
+ 
+       i_hcnt_adj := I_HCNT - "1001";
++      shade_on   := I_HCNT(8);
++      -- Rescue and Minefield background follows the horizontal flip
++      if I_HCMA = '1' then
++        i_hcnt_adj := not i_hcnt_adj;
++        shade_on   := '0';
++        if I_HCNT(8) = '0' then
++          i_hcnt_adj(7) := '0'; -- last 9 pixels of the line
++        end if;
++        if I_HCNT >= "100010010" or I_HCNT <= "010001000" then
++          shade_on := '1';
++        end if;
++      end if;
+ 
+       -- add stars, background and video
+       if I_HWSEL /= I_HWSEL_FROGGER and I_GALAXIAN = '0' and ((I_HWSEL /= I_HWSEL_MINEFLD and I_HWSEL /= I_HWSEL_RESCUE) or i_hcnt_adj(7) = '0') then
+@@ -893,7 +907,7 @@
+       end loop;
+ 
+       if (I_HWSEL = I_HWSEL_RESCUE or (I_HWSEL = I_HWSEL_MINEFLD and i_hcnt_adj(7) = '0')) and 
+-         bcb_reg = '1' and I_HCNT(8) = '1' and
++         bcb_reg = '1' and shade_on = '1' and
+          video(0) = "0000" and video(1) = "0000" and video(2) = "0000"
+       then
+         -- Rescue and Minefield blue graduated background, no schematics, just guessing
+@@ -901,7 +915,7 @@
+         O_VIDEO_G <= '0' & i_hcnt_adj(6 downto 0);
+         O_VIDEO_R <= (others => '0');
+       elsif I_HWSEL = I_HWSEL_MINEFLD and i_hcnt_adj(7) = '1' and
+-         bcb_reg = '1' and I_HCNT(8) = '1' and
++         bcb_reg = '1' and shade_on = '1' and
+          video(0) = "0000" and video(1) = "0000" and video(2) = "0000"
+       then
+         -- Minefield brown graduated background

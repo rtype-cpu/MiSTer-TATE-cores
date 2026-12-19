@@ -1,0 +1,55 @@
+--- a/cores/KonamiPWB351024A/rtl/video/pwb_sprite_obj.sv
++++ b/cores/KonamiPWB351024A/rtl/video/pwb_sprite_obj.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-14 for MiSTer-TATE (RT-PWB351024A_20261214): 16 pixel offset for tiles and sprites with the Flip Screen DIP on
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 15-4-2023 */
+@@ -6,6 +7,7 @@
+     input             rst,
+     input             clk,
+     input             pxl_cen,
++    input             game_mainevt,
+ 
+     // CPU interface
+     input             cs,
+@@ -160,7 +162,7 @@
+     .draw       ( dr_start  ),
+     .busy       ( dr_busy   ),
+     .code       ( code_eff  ),
+-    .xpos       ( xpos      ),
++    .xpos       ( flip && !game_mainevt ? xpos-9'd16 : xpos ),
+     .ysub       ( ysub      ),
+     .hz_keep    ( hz_keep   ),
+     .hzoom      ({1'b0,hzoom}),
+--- a/cores/KonamiPWB351024A/rtl/video/pwb_tilemap.sv
++++ b/cores/KonamiPWB351024A/rtl/video/pwb_tilemap.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-14 for MiSTer-TATE (RT-PWB351024A_20261214): 16 pixel offset for tiles and sprites with the Flip Screen DIP on
+ /* SPDX-FileCopyrightText: 2026 Jose Tejada Gomez
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Date: 15-4-2023 */
+@@ -212,7 +213,7 @@
+ end
+ 
+ always @* begin
+-    hdumpf = rd_rowscr || !flip ? hdump : ~hdump+9'd1;
++    hdumpf = rd_rowscr || !flip ? hdump : ~hdump+(game_mainevt ? 9'd1 : 9'd17); // Devastators' window sits 8 pixels later
+     // 20~19F range moved to 30~1AF, active video from 60~19F
+     if( hdumpf < 9'h030 ) hdumpf = hdumpf+9'h180;
+     if( hdumpf > 9'h1af ) hdumpf = hdumpf-9'h180;
+--- a/cores/KonamiPWB351024A/rtl/video/pwb_video.sv
++++ b/cores/KonamiPWB351024A/rtl/video/pwb_video.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-14 for MiSTer-TATE (RT-PWB351024A_20261214): 16 pixel offset for tiles and sprites with the Flip Screen DIP on
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ module pwb_video (
+     input logic clk, reset, pxl_cen, pxl2_cen, video_enable,
+@@ -69,6 +70,7 @@
+         .gfx_en(4'hf),.debug_bus(8'd0),.st_dout());
+     pwb_sprite_obj #(.DMA_CEN(1)) u_obj (
+         .rst(reset),.clk(clk),.pxl_cen(pxl_cen),
++        .game_mainevt(game_mainevt),
+         .cs(obj_cs),.cpu_we(gfx_we),.cpu_dout(cpu_dout),.cpu_addr(obj_addr),.cpu_din(obj_dout),
+         .rom_addr(obj_rom_addr),.rom_data(o_data),.rom_cs(o_cs),.rom_ok(o_ok),.romrd(obj_romrd),
+         // Object line buffers consume the line generated one scanline ahead,

@@ -1,0 +1,208 @@
+--- a/Arcade-QBert.sv
++++ b/Arcade-QBert.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-QBert-Krull_20261211): Krull made to run on the Q*bert core
+ //============================================================================
+ //
+ //  This program is free software; you can redistribute it and/or modify it
+@@ -282,6 +283,10 @@
+ // Register reactor flag to break potential long combinatorial path
+ reg reactor_r;
+ always @(posedge clk_sys) reactor_r <= (mod == mod_reactor);
++reg ramtiles_r;
++always @(posedge clk_sys) ramtiles_r <= (mod == mod_reactor) | (mod == mod_krull);
++reg romsock_r;
++always @(posedge clk_sys) romsock_r <= (mod == mod_krull);
+ 
+ 
+ wire [7:0] IP1710;
+@@ -364,6 +369,27 @@
+ 
+     mod_krull:
+     begin
++      // MAME gottlieb.cpp INPUT_PORTS_START( krull )
++      IP1710 <= { // IN1
++        joystick_0[6], // start 2P
++        joystick_0[5], // start 1P
++        2'b0,
++        1'b0,          // coin 2
++        joystick_0[7], // coin 1
++        joystick_0[4], // select in service mode
++        ~status[6]     // service mode (active low)
++      };
++
++      IP4740 <= { // IN4: left stick = move, right stick = throw the Glaive
++        joystick_0[1],                  // move left
++        joystick_0[2],                  // move down
++        joystick_0[0],                  // move right
++        joystick_0[3],                  // move up
++        joystick_0[10] | joystick_1[1], // throw left
++        joystick_0[11] | joystick_1[2], // throw down
++        joystick_0[9]  | joystick_1[0], // throw right
++        joystick_0[12] | joystick_1[3]  // throw up
++      };
+     end
+ 
+     mod_curvebal:
+@@ -515,6 +541,8 @@
+   .rom_index(ioctl_index),
+   
+   .reactor(reactor_r),
++  .ramtiles(ramtiles_r),
++  .romsock(romsock_r),
+ 
+   .vflip(status[11]),
+   .hflip(status[11])
+@@ -530,7 +558,8 @@
+   .audio_dac(audio_dac),
+   .rom_init(rom_init),
+   .rom_init_address(ioctl_addr),
+-  .rom_init_data(ioctl_dout)
++  .rom_init_data(ioctl_dout),
++  .snd8k(romsock_r)
+ );
+ 
+ // 256x240 15KHz 60Hz
+--- a/rtl/ma216_board.v
++++ b/rtl/ma216_board.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-QBert-Krull_20261211): Krull made to run on the Q*bert core
+ 
+ module ma216_board(
+   input clk,
+@@ -11,7 +12,9 @@
+ 
+   input rom_init,
+   input [17:0] rom_init_address,
+-  input [7:0] rom_init_data
++  input [7:0] rom_init_data,
++
++  input snd8k   // Krull: 8 KB sound ROM at 0x6000-0x7FFF (snd1 + snd2, 4 KB each)
+ );
+ 
+ assign audio_votrax = SC01_audio;
+@@ -32,8 +35,18 @@
+ 
+ reg [7:0] DBi;
+ 
++reg snd8k_s;
++always @(posedge clk_sys) snd8k_s <= snd8k;
++reg [7:0] snd8k_mem[0:8191];
++reg [7:0] snd8k_q;
++wire snd8k_we = rom_init & (rom_init_address >= 18'h1C000) & (rom_init_address < 18'h1E000);
++always @(posedge clk_sys) begin
++  if (snd8k_we) snd8k_mem[rom_init_address[12:0]] <= rom_init_data;
++  snd8k_q <= snd8k_mem[AB[12:0]];
++end
++
+ always @(posedge clk)
+-  DBi <= ~U4_O[0] ? U15_D_O : U5_dout | U6_dout;
++  DBi <= ~U4_O[0] ? U15_D_O : (snd8k_s & (AB[14:13] == 2'b11)) ? snd8k_q : U5_dout | U6_dout;
+ 
+ cpu6502 U3(
+   .clk(clk),
+--- a/rtl/mylstar_board.v
++++ b/rtl/mylstar_board.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-QBert-Krull_20261211): Krull made to run on the Q*bert core
+ 
+ module mylstar_board
+ (
+@@ -35,6 +36,8 @@
+   input [7:0] rom_index,
+ 
+   input reactor,
++  input ramtiles, // Reactor, Krull: BG tile RAM at 0x4000-0x4FFF (MAME init_ramtiles)
++  input romsock,  // Krull: ROMs in the RAM sockets C7..C10-11 (0x1000-0x2FFF), loaded at 0x1E000-0x1FFFF
+ 
+   input vflip,
+   input hflip
+@@ -42,6 +45,10 @@
+ 
+ reg reactor_s;
+ always @(posedge clk_sys) reactor_s <= reactor;
++reg ramtiles_s;
++always @(posedge clk_sys) ramtiles_s <= ramtiles;
++reg romsock_s;
++always @(posedge clk_sys) romsock_s <= romsock;
+ 
+ assign VSync = K15_4;
+ assign HSync = K17_Q[0];
+@@ -264,43 +271,48 @@
+   .Q(C6_Q)
+ );
+ 
++// RAM sockets: loadable from the MRA, read-only when they hold ROMs (Krull)
++wire [10:0] sock_addr = rom_init ? rom_init_address[10:0] : addr[10:0];
++wire [7:0]  sock_din  = rom_init ? rom_init_data : cpu_dout;
++wire        sock_wr   = rom_init ? 1'b0 : (romsock_s | B4_Y[0]);
++
+ ram #(.addr_width(11),.data_width(8)) C7 (
+   .clk(clk_sys),
+-  .din(cpu_dout),
+-  .addr(addr[10:0]),
+-  .cs(B6_Y[2]),
++  .din(sock_din),
++  .addr(sock_addr),
++  .cs(rom_init ? (rom_init_address[17:11] != 7'h3C) : B6_Y[2]),
+   .oe(B4_Y[2]),
+-  .wr(B4_Y[0]),
++  .wr(sock_wr),
+   .Q(C7_Q)
+ );
+ 
+ ram #(.addr_width(11),.data_width(8)) C8_9 (
+   .clk(clk_sys),
+-  .din(cpu_dout),
+-  .addr(addr[10:0]),
+-  .cs(B6_Y[3]),
++  .din(sock_din),
++  .addr(sock_addr),
++  .cs(rom_init ? (rom_init_address[17:11] != 7'h3D) : B6_Y[3]),
+   .oe(B4_Y[2]),
+-  .wr(B4_Y[0]),
++  .wr(sock_wr),
+   .Q(C8_9_Q)
+ );
+ 
+ ram #(.addr_width(11),.data_width(8)) C9_10 (
+   .clk(clk_sys),
+-  .din(cpu_dout),
+-  .addr(addr[10:0]),
+-  .cs(B6_Y[4]),
++  .din(sock_din),
++  .addr(sock_addr),
++  .cs(rom_init ? (rom_init_address[17:11] != 7'h3E) : B6_Y[4]),
+   .oe(B4_Y[2]),
+-  .wr(B4_Y[0]),
++  .wr(sock_wr),
+   .Q(C9_10_Q)
+ );
+ 
+ ram #(.addr_width(11),.data_width(8)) C10_11 (
+   .clk(clk_sys),
+-  .din(cpu_dout),
+-  .addr(addr[10:0]),
+-  .cs(B6_Y[5]),
++  .din(sock_din),
++  .addr(sock_addr),
++  .cs(rom_init ? (rom_init_address[17:11] != 7'h3F) : B6_Y[5]),
+   .oe(B4_Y[2]),
+-  .wr(B4_Y[0]),
++  .wr(sock_wr),
+   .Q(C10_11_Q)
+ );
+ 
+@@ -495,9 +507,10 @@
+ 
+ reg [12:0] E11_12_addr;
+ always @(posedge clk_sys) E11_12_addr <= { L10_Q1, D11_Q|D12_Y, D13_Y };
+-// For Reactor: charram (0x4000-0x4FFF) is CPU-writable tile RAM (init_ramtiles).
++// For Reactor and Krull: charram (0x4000-0x4FFF) is CPU-writable tile RAM (init_ramtiles).
+ // For Q'bert: E11_12 is ROM-loaded BG tiles, not CPU-writable.
+-wire e11_12_cpu_we = reactor_s & ~nBOJRSEL1 & ~nWR;
++// Krull: same tile RAM at 0x4000-0x4FFF (BOJRSEL1) on the standard map (MAME gottlieb_base_map charram).
++wire e11_12_cpu_we = ramtiles_s & ~nBOJRSEL1 & ~nWR;
+ dpram  #(.addr_width(13),.data_width(8)) E11_12 (
+   .clk(clk_sys),
+   .addr(E11_12_addr),

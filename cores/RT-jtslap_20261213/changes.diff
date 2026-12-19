@@ -1,0 +1,10 @@
+--- a/cores/slap/cfg/macros.def
++++ b/cores/slap/cfg/macros.def
+@@ -25,7 +25,6 @@
+ [mister|pocket]
+ # Anton Gale already made a core for these platforms, so
+ # we are not distributing the JT core for them
+-JTFRAME_SKIP
+ 
+ [mist|sidi]
+ -JTFRAME_CREDITS

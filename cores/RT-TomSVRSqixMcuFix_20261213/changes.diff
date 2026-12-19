@@ -1,0 +1,157 @@
+--- a/sqix/hdl/jtsqix_game.v
++++ b/sqix/hdl/jtsqix_game.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-TomSVRSqixMcuFix_20261213): board flip latch implemented + MCU bit-write fix
+ /* SPDX-FileCopyrightText: 2026 Tom Sveen
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Super Qix hardware (MAME superqix.cpp): Super Qix with its i8751 MCU, the no-MCU bootleg and Perestroika Girls.
+@@ -12,14 +13,14 @@
+ wire [ 8:0] vdump;
+ wire [ 1:0] tbank;
+ wire        bpage, hs_start;
+-wire        z80_sem, mcu_sem;
++wire        z80_sem, mcu_sem, flip;
+ reg         shuf, mcu, bl;
+ 
+ always @(posedge clk) if( header && prog_we && prog_addr[1:0]==0 ) { bl, mcu, shuf } <= prog_data[2:0];
+ // e000-e0ff (sprites) is mirrored into a second RAM for the sprite engine
+ wire        spr_wr = ram_we && ram_addr[12:8]==0;
+ 
+-assign dip_flip   = 1'b0;
++assign dip_flip   = flip;
+ assign debug_view = 8'd0;
+ assign spr_addr   = { 2'd0, ram_addr[7:0] };
+ assign spr_we     = spr_wr;
+@@ -47,6 +48,7 @@
+     .bl          ( bl           ),
+     .z80_sem     ( z80_sem      ),
+     .mcu_sem     ( mcu_sem      ),
++    .flip        ( flip         ),
+     .cen_mcu     ( cen_6        ),
+     .prog_addr   ( prog_addr[11:0] ),
+     .prog_data   ( prog_data    ),
+@@ -82,6 +84,7 @@
+     .tbank           ( tbank           ),
+     .bpage           ( bpage           ),
+     .shuf            ( shuf            ),
++    .flip            ( flip            ),
+     .ram_video_addr  ( ram_video_addr  ),
+     .ram_video_dout  ( ram_video_dout  ),
+     .spr_video_addr  ( spr_video_addr  ),
+--- a/sqix/hdl/jtsqix_main.v
++++ b/sqix/hdl/jtsqix_main.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-TomSVRSqixMcuFix_20261213): board flip latch implemented + MCU bit-write fix
+ /* SPDX-FileCopyrightText: 2026 Tom Sveen
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Super Qix board without MCU (MAME superqix.cpp sqix_nomcu: Perestroika Girls). Z80 at 6 MHz.
+@@ -28,6 +29,7 @@
+     input              mcu,
+     input              bl,      // 8031 bootleg (sqixb1): ports 0/2 replaced by glue on port 1
+     output             z80_sem, mcu_sem,
++    output reg         flip,    // board flip latch: MCU P2 bit 4 (74LS174 @1J d5), clocked like Z80 run; port 0408 D0 (inverted) on no-MCU bootlegs
+     input              cen_mcu,
+     input       [11:0] prog_addr,
+     input       [ 7:0] prog_data,
+@@ -116,16 +118,21 @@
+ 
+ always @(posedge clk) begin
+     if( rst ) begin
+-        z80_run <= 1; z80_has_written <= 0; mcu_has_written <= 0; p2_l <= 8'hff;
++        z80_run <= 1; z80_has_written <= 0; mcu_has_written <= 0; p2_l <= 8'hff; flip <= 0;
+     end else begin
+         p2_l <= mcu_p2;
+         if( mcu ) begin
+             if( p2_l[0] && !mcu_p2[0] ) begin
+                 z80_run         <= mcu_p2[5];
+                 mcu_has_written <= mcu_p2[6];
++                flip            <= mcu_p2[4];
+             end
+             if( p2_l[7] && !mcu_p2[7] ) z80_has_written <= 0;
+             if( reg_cs && A[7:0]==8'h08 && !rd_n ) z80_has_written <= 1;
++        end else begin
++            // no-MCU bootlegs (sqixb2, perestro, perestrof): the Z80 writes the flip latch at port 0408, D0 low = flip
++            // (MAME superqix.cpp bootleg_flipscreen_w; the game writes 00 with the Flip Screen DIP on, FF with it off)
++            if( reg_cs && A[7:0]==8'h08 && !wr_n ) flip <= ~cpu_dout[0];
+         end
+     end
+ end
+--- a/sqix/hdl/jtsqix_video.v
++++ b/sqix/hdl/jtsqix_video.v
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-TomSVRSqixMcuFix_20261213): board flip latch implemented + MCU bit-write fix
+ /* SPDX-FileCopyrightText: 2026 Tom Sveen
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  * Super Qix video (MAME superqix_v.cpp): 6 MHz pixel clock, 384x262. Visible 256x224 = MAME rows 16-239.
+@@ -19,6 +20,7 @@
+     input       [ 1:0] tbank,
+     input              bpage,
+     input              shuf,        // Perestroika Girls graphics byte shuffle
++    input              flip,        // board flip screen: render line 255-v, read line buffers right to left
+ 
+     output      [12:0] ram_video_addr,
+     input       [ 7:0] ram_video_dout,
+@@ -62,6 +64,9 @@
+ assign LHBL     = hbl_sh[2];
+ assign LVBL     = vbl_sh[2];
+ assign hs_start = pxl_cen && hdump==0 && !hs_l;
++// flip screen (MAME flip_screen on the 256x256 layout): source row 255-y, source column 255-x
++wire [ 7:0] hrd  = hdump[7:0] ^ {8{flip}};
++wire [ 7:0] vsrc = vrender[7:0] ^ {8{flip}};
+ 
+ always @(posedge clk) if( pxl_cen ) hs_l <= hdump==0;
+ 
+@@ -108,7 +113,7 @@
+         tst <= T_IDLE; gfx_cs <= 0;
+     end else case( tst )
+         T_IDLE: if( hs_start ) begin
+-            ty <= vrender[7:0]; tlbuf <= vrender[0]; tcol <= 0; trd <= 0; twc <= 0; tst <= T_RD;
++            ty <= vsrc; tlbuf <= vrender[0]; tcol <= 0; trd <= 0; twc <= 0; tst <= T_RD;
+         end
+         T_RD: begin     // code then attribute, one clock of BRAM latency each
+             twc <= twc + 1'd1;
+@@ -147,7 +152,7 @@
+     .q0     (           ),
+     .clk1   ( clk       ),
+     .data1  ( 9'd0      ),
+-    .addr1  ( { vdump[0], hdump[7:0] } ),
++    .addr1  ( { vdump[0], hrd } ),
+     .we1    ( 1'b0      ),
+     .q1     ( tq        )
+ );
+@@ -181,7 +186,7 @@
+         sst <= S_IDLE; sprom_cs <= 0;
+     end else case( sst )
+         S_IDLE: if( hs_start ) begin
+-            sy_line <= vrender[7:0]; slbuf <= vrender[0]; sent <= 0; sb <= 2; swc <= 0; sst <= S_Y;
++            sy_line <= vsrc; slbuf <= vrender[0]; sent <= 0; sb <= 2; swc <= 0; sst <= S_Y;
+         end
+         S_Y: begin      // byte 2 (y) arrives after one clock
+             swc <= swc + 1'd1;
+@@ -241,14 +246,14 @@
+     .q0     (           ),
+     .clk1   ( clk       ),
+     .data1  ( 8'd0      ),
+-    .addr1  ( { vdump[0], hdump[7:0] } ),
++    .addr1  ( { vdump[0], hrd } ),
+     .we1    ( pxl_cen && !hdump[8] ),
+     .q1     ( sq        )
+ );
+ 
+ // ---------------- bitmap ----------------
+-wire [ 7:0] brow = vdump[7:0] - 8'd16;
+-assign bmp0_video_addr = { brow, hdump[7:1] };
++wire [ 7:0] brow = (vdump[7:0] ^ {8{flip}}) - 8'd16;
++assign bmp0_video_addr = { brow, hrd[7:1] };
+ assign bmp1_video_addr = bmp0_video_addr;
+ 
+ // ---------------- mixer ----------------
+@@ -268,7 +273,7 @@
+ always @(posedge clk) if( pxl_cen ) begin
+     tp <= tq;
+     sp <= sq;
+-    bp <= hdump[0] ? bbyte[3:0] : bbyte[7:4];   // left (even) pixel in the high nibble
++    bp <= hrd[0] ? bbyte[3:0] : bbyte[7:4];   // left (even) pixel in the high nibble
+     pal_video_addr <= { 2'd0, idx };
+     red   <= pal_video_dout[3:0];
+     green <= { pal_video_dout[5:4], pal_video_dout[1:0] };

@@ -1,0 +1,68 @@
+--- a/Arcade-ScooterShooter.sv
++++ b/Arcade-ScooterShooter.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-ScooterShooter_20261213b): sprites mirrored by the 005849 when its flip bit is set
+ //============================================================================
+ // 
+ //  Port to MiSTer.
+@@ -488,7 +489,7 @@
+ 
+ 	.clk_video(CLK_49M),
+ 
+-	.RGB_in(rgb_out),
++	.RGB_in((hblank | vblank) ? 24'd0 : rgb_out), // black outside the visible window
+ 	.HBlank(hblank),
+ 	.VBlank(vblank),
+ 	.HSync(~hs),
+--- a/rtl/custom/k005849.sv
++++ b/rtl/custom/k005849.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-ScooterShooter_20261213b): sprites mirrored by the 005849 when its flip bit is set
+ //============================================================================
+ // 
+ //  SystemVerilog implementation of the Konami 005849 custom tilemap
+@@ -503,9 +504,9 @@
+ //some extra tweaks
+ 
+ //Generate sprite position - horizontal position is the horizontal counter, vertical position is the vertical counter (offset by
+-//18, 17 when flipped, to properly position the sprite layer)
++//18, to properly position the sprite layer)
+ wire [8:0] sprite_hpos = h_cnt;
+-wire [8:0] sprite_vpos = flipscreen ? v_cnt + 9'd17 : v_cnt + 9'd18;
++wire [8:0] sprite_vpos = v_cnt + 9'd18;
+ 
+ //Sprite state machine
+ reg [5:0] sprite_index;
+@@ -577,10 +578,12 @@
+ end
+ 
+ //Subtract vertical sprite position from sprite Y parameter to obtain sprite height
+-wire [8:0] sprite_height = {1'b0, sprite_y} - sprite_vpos;
++//The game writes the same sprite positions with the flip on or off, so mirror Y and X here (240 - position)
++wire [7:0] sprite_y_f = flipscreen ? 8'd240 - sprite_y : sprite_y;
++wire [8:0] sprite_height = {1'b0, sprite_y_f} - sprite_vpos;
+ 
+ //Set when a sprite is active
+-wire sprite_active = (sprite_y != 0) & (sprite_height[8:5] == 4'b1111) & (sprite_height[4] ^ ~flipscreen);
++wire sprite_active = (sprite_y != 0) & (sprite_height[8:5] == 4'b1111) & ~sprite_height[4];
+ 
+ wire [3:0] lx = sprite_width[3:0] ^ {4{sprite_hflip}};
+ wire [3:0] ly = sprite_height[3:0] ^ {4{~sprite_vflip}};
+@@ -622,7 +625,7 @@
+ wire sprite_lbuff_bank = sprite_vpos[0];
+ 
+ //Sum sprite X position with the lower 4 bits of the sprite width to address the sprite line buffer
+-wire [8:0] wpx = sprite_x + sprite_width[3:0];
++wire [8:0] wpx = (flipscreen ? 9'd240 - sprite_x : sprite_x) + sprite_width[3:0];
+ 
+ //Generate sprite line buffer write addresses
+ reg [9:0] lbuff_A;
+@@ -643,7 +646,7 @@
+ reg [9:0] radr1 = 10'd1;
+ always_ff @(posedge CK49) begin
+ 	if(cen_6m)
+-		radr0 <= {sprite_lbuff_bank, flipscreen ? sprite_hpos - 9'd241 : sprite_hpos};
++		radr0 <= {sprite_lbuff_bank, sprite_hpos};
+ end
+ 
+ //Sprite line buffer

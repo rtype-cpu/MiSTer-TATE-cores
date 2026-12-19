@@ -1,0 +1,262 @@
+--- a/SMS.sv
++++ b/SMS.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-SMSSysE-AddFlip_20261212): added flip for System E
+ //============================================================================
+ //  SMS replica
+ //
+@@ -228,6 +229,7 @@
+ 	"P1O2,TV System,NTSC,PAL;",
+ 	"h8P1o9,Orientation,Horz,Vert;",
+ 	"h8P1oA,Flip Screen,Off,On;",
++	"h8P1O[68],Flip 180 (added),Off,On;",
+ 	"P1-;",
+ 	"P1OQR,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+ 	"P1O35,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+@@ -985,6 +987,7 @@
+ 	.gg(gg),
+ 	.ggres(ggres),
+ 	.systeme(systeme),
++	.flip_y(status[68] & systeme),
+ 	.bios_en(bios_en),
+ 	.ext_bios_sel(ext_bios_sel),
+ 	.ext_bios_loaded(ext_bios_loaded),
+@@ -1614,14 +1617,24 @@
+ assign CLK_VIDEO = clk_sys;
+ assign VGA_SL = sl[1:0];
+ 
++// Flip 180 (added, not on the original board; System E only): the VDPs draw the
++// lines in reverse order and this one-line buffer reverses each line. No frame store.
++wire        fl = status[68] & systeme;
++wire [11:0] l_rgb;
++wire        l_hs, l_vs, l_hb, l_vb;
++linerev #(12, 9) linerev(clk_sys, ce_pix, color, HS, VS, HBlank, VBlank, l_rgb, l_hs, l_vs, l_hb, l_vb);
++wire        HSf = fl ? l_hs : HS;
++wire        VSf = fl ? l_vs : VS;
++wire [11:0] colorf = fl ? l_rgb : color;
++
+ always @(posedge CLK_VIDEO) begin
+-	HSync <= HS;
+-	if(~HSync & HS) VSync <= VS;
+-end
+-
+-wire [3:0] vid_r = se_pause_gate ? {1'b0, color[3:1]}  : color[3:0];
+-wire [3:0] vid_g = se_pause_gate ? {1'b0, color[7:5]}  : color[7:4];
+-wire [3:0] vid_b = se_pause_gate ? {1'b0, color[11:9]} : color[11:8];
++	HSync <= HSf;
++	if(~HSync & HSf) VSync <= VSf;
++end
++
++wire [3:0] vid_r = se_pause_gate ? {1'b0, colorf[3:1]}  : colorf[3:0];
++wire [3:0] vid_g = se_pause_gate ? {1'b0, colorf[7:5]}  : colorf[7:4];
++wire [3:0] vid_b = se_pause_gate ? {1'b0, colorf[11:9]} : colorf[11:8];
+ 
+ video_mixer #(.HALF_DEPTH(1), .LINE_LENGTH(300), .GAMMA(1)) video_mixer
+ (
+@@ -1631,6 +1644,8 @@
+ 	.freeze_sync(),
+ 
+ 	.VGA_DE(vga_de),
++	.HBlank(fl ? l_hb : HBlank),
++	.VBlank(fl ? l_vb : VBlank),
+ 	.R((gun_en & gun_target && (~&gun_crosshair)) ? 8'd255 : {2{vid_r}}),
+ 	.G((gun_en & gun_target && (~&gun_crosshair)) ? 8'd0   : {2{vid_g}}),
+ 	.B((gun_en & gun_target && (~&gun_crosshair)) ? 8'd0   : {2{vid_b}})
+@@ -1701,7 +1716,7 @@
+ 		osd_btn <= 0;
+ 		if(timeout < 24000000) begin
+ 			timeout <= timeout + 1;
+-			osd_btn <= 1;
++			osd_btn <= ~systeme; // arcade (System E) loads must not open the OSD by themselves
+ 		end
+ 	end
+ 
+--- a/files.qip
++++ b/files.qip
+@@ -36,3 +36,4 @@
+ set_global_assignment -name VHDL_FILE rtl/AudioMix.vhd
+ set_global_assignment -name SYSTEMVERILOG_FILE SMS.sv
+ set_global_assignment -name SYSTEMVERILOG_FILE rtl/opll_snapshot.sv
++set_global_assignment -name SYSTEMVERILOG_FILE rtl/linerev.sv
+--- /dev/null
++++ b/rtl/linerev.sv
+@@ -0,0 +1,51 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-SMSSysE-AddFlip_20261212): added flip for System E
++// linerev: Flip 180 (added, not on the original board), horizontal half.
++// One-line double buffer: the active pixels of each line are written in order,
++// and the line before is read out backwards at the same time. The VDPs draw the
++// lines in reverse order (see vdp.vhd, flip), one line ahead, so the two
++// together turn the picture 180 degrees with one line of delay, no frame store.
++// Sync and blank pass through with the same pipeline delay as the picture.
++module linerev #(parameter DW = 12, parameter AW = 9)
++(
++	input               clk,
++	input               ce,       // one pulse per pixel
++	input      [DW-1:0] rgb_in,
++	input               hs_in, vs_in, hb_in, vb_in,
++	output reg [DW-1:0] rgb_out,
++	output reg          hs_out, vs_out, hb_out, vb_out
++);
++
++reg [DW-1:0] mem0 [0:(1<<AW)-1];
++reg [DW-1:0] mem1 [0:(1<<AW)-1];
++reg [DW-1:0] q0, q1;
++reg [AW-1:0] wa, ra, nlast;
++reg          wbank, rbank, old_hb, act_d, hs_d, vs_d, hb_d, vb_d;
++
++always @(posedge clk) begin
++	q0 <= mem0[ra];
++	q1 <= mem1[ra];
++end
++
++always @(posedge clk) if (ce) begin
++	old_hb <= hb_in;
++	if (hb_in & ~old_hb) begin            // line done: swap banks
++		wbank <= ~wbank;
++		nlast <= wa;
++		wa    <= 0;
++	end
++	else if (~hb_in & ~&wa) begin
++		if (wbank) mem1[wa] <= rgb_in;
++		else       mem0[wa] <= rgb_in;
++		wa <= wa + 1'd1;
++	end
++
++	ra    <= nlast - 1'd1 - wa;           // same pixel of the line before, counted from the end
++	rbank <= ~wbank;
++	act_d <= ~hb_in & ~vb_in;
++	{hs_d, vs_d, hb_d, vb_d} <= {hs_in, vs_in, hb_in, vb_in};
++
++	{hs_out, vs_out, hb_out, vb_out} <= {hs_d, vs_d, hb_d, vb_d};
++	rgb_out <= act_d ? (rbank ? q1 : q0) : {DW{1'b0}};
++end
++
++endmodule
+--- a/rtl/system.vhd
++++ b/rtl/system.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-12 for MiSTer-TATE (RT-SMSSysE-AddFlip_20261212): added flip for System E
+ library IEEE;
+ use IEEE.STD_LOGIC_1164.ALL;
+ use IEEE.NUMERIC_STD.ALL; 
+@@ -102,6 +103,7 @@
+ 		smode_M3:		out STD_LOGIC;
+ 		smode_M4:		out STD_LOGIC;
+ 		ysj_quirk:		in	STD_LOGIC;
++		flip_y:			in	STD_LOGIC := '0'; -- Flip 180 (added)
+ 		pal:				in STD_LOGIC;
+ 		region:			in	STD_LOGIC;
+ 		mapper_lock:	in STD_LOGIC;
+@@ -677,6 +679,7 @@
+ 		smode_M3	=> smode_M3,
+ 		smode_M4	=> smode_M4,
+ 		ysj_quirk	=> ysj_quirk,
++		flip		=> flip_y,
+ 		reset_n  => RESET_n,
+ 		ss_regs_out => vdp_regs_out,
+ 		ss_regs_in  => vdp_regs_in,
+@@ -733,6 +736,7 @@
+ 		smode_M3	=> open,
+ 		smode_M4	=> open,
+ 		ysj_quirk	=> ysj_quirk,
++		flip		=> flip_y,
+ 		reset_n  => RESET_n,
+ 		ss_regs_out => vdp2_regs_out_i,
+ 		ss_regs_in  => vdp2_regs_in,
+--- a/rtl/vdp.vhd
++++ b/rtl/vdp.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-12 for MiSTer-TATE (RT-SMSSysE-AddFlip_20261212): added flip for System E
+ library IEEE;
+ use IEEE.STD_LOGIC_1164.ALL;
+ use IEEE.STD_LOGIC_ARITH.ALL;
+@@ -43,6 +44,7 @@
+ 		smode_M3: 		out STD_LOGIC;
+ 		smode_M4: 		out STD_LOGIC;
+ 		ysj_quirk:		in  STD_LOGIC;
++		flip:			in  STD_LOGIC := '0'; -- Flip 180 (added)
+ 		reset_n:       in  STD_LOGIC;
+ 
+ 		-- ----------------------------------------------------------------
+@@ -118,6 +120,7 @@
+ 	signal old_RD_n:			STD_LOGIC;
+ 	signal old_WR_n:			STD_LOGIC;
+ 	signal old_HL:				STD_LOGIC;
++	signal y_draw:				STD_LOGIC_VECTOR(8 downto 0);
+ 	signal old_WR_direct:	STD_LOGIC;
+ 
+ 	-- helper bits
+@@ -200,6 +203,11 @@
+ begin
+ 	
+ 	mask_column <= mask_column0;
++	-- Flip 180 (added, not on the original board): during line y the renderer
++	-- draws source line 190-y; the line buffer after the mixer shows it one line
++	-- later, backwards, so display line n shows source line 191-n. IRQs, the
++	-- V counter and the CPU side keep the real y.
++	y_draw <= "010111110" - y when flip='1' else y;
+ 	xmode_M1<= mode_M1 and mode_M2 ;
+ 	xmode_M3<= mode_M3 and mode_M2 ;
+ 	xmode_M4<= mode_M4;
+@@ -222,7 +230,8 @@
+ 		cram_D			=> cram_vdp_D,
+ 				
+ 		x					=> x,
+-		y					=> y,
++		y					=> y_draw,
++		flip				=> flip,
+ 		ss_regs_set		    => ss_regs_set,
+ 
+ 		color				=> color,
+--- a/rtl/vdp_main.vhd
++++ b/rtl/vdp_main.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-12 for MiSTer-TATE (RT-SMSSysE-AddFlip_20261212): added flip for System E
+ library IEEE;
+ use IEEE.STD_LOGIC_1164.ALL;
+ use IEEE.STD_LOGIC_ARITH.ALL;
+@@ -37,6 +38,7 @@
+ 		smode_M3:			in  std_logic;
+ 		smode_M4:			in  std_logic;
+ 		ysj_quirk:			in  std_logic;
++		flip:				in  std_logic := '0'; -- Flip 180 (added): lines drawn in reverse order
+ 		overscan:			in  std_logic_vector (3 downto 0);
+ 		text_fg_color:		in  std_logic_vector (3 downto 0);
+ 
+@@ -71,6 +73,8 @@
+ 	signal text_mode:		std_logic;
+ 	
+ 	signal line_reset:	std_logic;
++	signal spr_y_l:		std_logic_vector(8 downto 0) := (others => '0');
++	signal spr_y:		std_logic_vector(8 downto 0);
+  	
+ 	
+ begin
+@@ -94,6 +98,18 @@
+ 		end if;
+ 	end process;
+ 	
++	-- Flip 180 (added): the sprite scan during line n fills the sprite line for
++	-- the next line, which in reverse order is y-1, so the scan compares with y-2.
++	-- Held from x=256 so the scan does not see y change at x=487.
++	process (clk_sys) begin
++		if rising_edge(clk_sys) then
++			if x=256 then
++				spr_y_l <= y - 2;
++			end if;
++		end if;
++	end process;
++	spr_y <= spr_y_l when flip='1' else y;
++
+ 	-- see vdp_background comment around line 53
+ 	line_reset <= '1' when x=512-24 else '0'; -- offset should be 25 to please VDPTEST
+ 		
+@@ -143,7 +159,7 @@
+ 		wide				=> spr_wide,
+ 		shift				=> spr_shift,
+ 		x					=> x,
+-		y					=> y,
++		y					=> spr_y,
+ 		collide			=> spr_collide,
+ 		overflow			=> spr_overflow,
+ 		smode_M1			=> smode_M1,

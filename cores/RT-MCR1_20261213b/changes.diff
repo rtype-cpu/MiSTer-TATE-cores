@@ -1,0 +1,97 @@
+--- a/Arcade-MCR1.sv
++++ b/Arcade-MCR1.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-13 for MiSTer-TATE (RT-MCR1_20261213b): flipped sprites aligned, Kick
+ //============================================================================
+ //  Arcade: MCR1
+ //
+@@ -286,13 +287,15 @@
+ 
+ reg mod_kick     = 0;
+ reg mod_solarfox = 0;
++reg mod_kickc    = 0; // Kick cocktail: same inputs as Kick, picture not mirrored
+ //reg mod_dpoker   = 0;
+ 
+ always @(posedge clk_sys) begin
+ 	reg [7:0] mod = 0;
+ 	if (ioctl_wr & (ioctl_index==1)) mod <= ioctl_dout;
+ 
+-	mod_kick     <= ( mod == 0 );
++	mod_kick     <= ( mod == 0 || mod == 2 );
++	mod_kickc    <= ( mod == 2 );
+ 	mod_solarfox <= ( mod == 1 );
+ 	//mod_dpoker   <= ( mod == 2 );
+ end
+@@ -482,6 +485,7 @@
+ 	.dl_nvram_wr(ioctl_wr & (ioctl_index=='d4)), 
+ 	.dl_din(ioctl_din),
+ 	.dl_nvram(ioctl_index=='d4),
++	.cocktail(mod_kickc),
+ 	.flip (status[6])
+ );
+ 
+--- a/rtl/mcr1.vhd
++++ b/rtl/mcr1.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-13 for MiSTer-TATE (RT-MCR1_20261213b): flipped sprites aligned, Kick
+ ---------------------------------------------------------------------------------
+ -- MCR1 by Dar (darfpga@aol.fr) (19/10/2019)
+ -- http://darfpga.blogspot.fr
+@@ -184,6 +185,7 @@
+  dl_din         : out std_logic_vector(7 downto 0);
+  dl_nvram       : in  std_logic;
+  dl_nvram_wr    : in  std_logic;
++ cocktail       : in  std_logic := '0'; -- cocktail boards have no mirror in the cabinet: draw unmirrored
+  flip           : in  std_logic
+  );
+ end mcr1;
+@@ -322,6 +324,8 @@
+  signal bg_graphics_2_we    : std_logic;
+  signal sprite_graphics_we  : std_logic;
+  
++ signal vdir             : std_logic; -- 1 = rows counted up, 0 = rows counted down (mirror)
++ signal sp_vlag          : std_logic_vector(9 downto 0); -- sprites are buffered one line: keep the same lag in both row directions
+  signal hcnt_flip        : std_logic_vector(9 downto 0);
+  signal pal_sel          : std_logic_vector(1 downto 0);
+  signal sp_buf_read_addr : std_logic_vector(7 downto 0);
+@@ -399,7 +403,7 @@
+ 	
+ 			else    -- interlaced mode
+ 				 
+-				if hcnt = 530+18 then 
++				if (flip = '0' and hcnt = 530+18) or (flip = '1' and hcnt = 530+1) then -- added: sync 17 pixels earlier when flipped, so both ways up sit at the same height on a CRT
+ 					hs_cnt <= (others => '0');
+ 					if (vcnt = 240) then
+ 						vs_cnt <= (others => '0');
+@@ -511,7 +515,12 @@
+ --- sprite machine ---
+ ----------------------
+ 
+-vflip <= (240-vcnt(8 downto 0)) & top_frame when tv15Khz_mode = '1' and flip = '0' else (vcnt(8 downto 0)-1) & not top_frame when tv15Khz_mode = '1' and flip = '1' else 480-vcnt when flip = '0' else vcnt + 1;
++vdir    <= flip xor cocktail;
++vflip   <= (240-vcnt(8 downto 0)) & top_frame   when tv15Khz_mode = '1' and vdir = '0' else
++           (vcnt(8 downto 0)-1) & not top_frame when tv15Khz_mode = '1' else
++           480-vcnt                             when vdir = '0' else
++           vcnt-1;
++sp_vlag <= "0000000000" when vdir = '0' else "0000000100" when tv15Khz_mode = '1' else "0000000010";
+ --vflip <= vcnt; -- don't apply mirror flip --drawpoker
+ 
+ sp_buffer_sel <= vflip(1) when tv15Khz_mode = '1' else vflip(0);
+@@ -519,7 +528,7 @@
+ hcnt_flip <= hcnt when flip = '0' else "0" & (not hcnt(8 downto 0));
+ pal_sel   <= hcnt(2 downto 1) when flip = '0' else not hcnt(2 downto 1);
+ hcnt_f0   <= hcnt(0) when flip = '0' else not hcnt(0);
+-sp_buf_read_addr <= hcnt(8 downto 1) - X"03" when flip = '0' else not (hcnt(8 downto 1) - X"03");
++sp_buf_read_addr <= hcnt(8 downto 1) - X"03" when flip = '0' else (not hcnt(8 downto 1)) - X"03"; -- mirror first, then the 3 pixel lead, or sprites land 6 pixels off the tiles
+ 
+ process (clock_vid)
+ begin
+@@ -582,7 +591,7 @@
+ sp_ram_addr <= vcnt(0) & hcnt(8 downto 1) when move_buf = '1' else sp_cnt & sp_input_phase(1 downto 0);
+ sp_ram_we   <= hcnt(0) when move_buf = '1' else '0';
+ 
+-sp_vcnt <= vflip + (sp_ram_do & '0'); -- valid when sp_input_phase = 0
++sp_vcnt <= vflip + sp_vlag + (sp_ram_do & '0'); -- valid when sp_input_phase = 0
+ 
+ sp_hflip <= (others => sp_code(6));
+ sp_vflip <= (others => sp_code(7));

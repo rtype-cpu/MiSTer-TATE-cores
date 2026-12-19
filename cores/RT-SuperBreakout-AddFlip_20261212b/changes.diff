@@ -1,0 +1,350 @@
+--- a/Arcade-SuperBreakout.sv
++++ b/Arcade-SuperBreakout.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-12 for MiSTer-TATE (RT-SuperBreakout-AddFlip_20261212b): added flip: video counters mirrored, no buffer
+ //============================================================================
+ //  SuperBreakout port to MiSTer
+ //  Copyright (c) 2019 Alan Steremberg - alanswx
+@@ -234,6 +235,7 @@
+ 	"OJK,Level,Progresive,Cavity,Double;",//DE
+ 	"OL,Test,Off,On;",//F
+ 	"OG,Color,On,Off;",
++	"OM,Flip 180 (added),Off,On;",
+ 	"-;",
+ 	"R0,Reset;",
+ 	"J1,Serve,Start 1P,Start 2P,Coin;",
+@@ -383,7 +385,8 @@
+ 	.vblank_O(vblank),
+ 	.clk_12(clk_sys),
+ 	.clk_6_O(ce_pix),
+-	.SW1_I(SW1)
++	.SW1_I(SW1),
++	.Flip_I(status[22]) // added: flip by mirrored video counters
+ );
+ 			
+ ///////////////////////////////////////////////////
+@@ -416,8 +419,8 @@
+ 			if(old_vbl & ~vblank) vcnt <= 0;
+ 		end
+ 		
+-		if (hcnt == 37)  HBlank <= 0;
+-		if (hcnt == 292) HBlank <= 1;
++		if (hcnt == (status[22] ? 11'd38 : 11'd37))  HBlank <= 0; // flipped picture is mirrored about h=781, so its window starts 1 px later (measured on the MiSTer)
++		if (hcnt == (status[22] ? 11'd293 : 11'd292)) HBlank <= 1;
+ 		
+ 		if (vcnt == 0)   VBlank <= 0;
+ 		if (vcnt == 224) VBlank <= 1;
+--- a/rtl/cpu_mem.vhd
++++ b/rtl/cpu_mem.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-12 for MiSTer-TATE (RT-SuperBreakout-AddFlip_20261212b): added flip: video counters mirrored, no buffer
+ -- CPU, RAM, ROM and address decoder for Atari Super Breakout
+ -- 2017 James Sweet
+ --
+@@ -27,6 +28,8 @@
+ 	VCount			: in 	std_logic_vector(7 downto 0);
+ 	HCount			: in  std_logic_vector(8 downto 0);
+ 	Hsync_n			: in  std_logic;
++	VCountF			: in  std_logic_vector(7 downto 0); -- added: mirrored V for the video fetch
++	Flip				: in  std_logic;
+ 	Timer_Reset_n	: in  std_logic;
+ 	IntAck_n			: in  std_logic;
+ 	IO_wr				: out std_logic;
+@@ -300,7 +303,8 @@
+ 
+ -- Data selectors at K2, J2 and H2 are not needed due to the use of dual ported RAM. Here is some glue logic that
+ -- drives the video side RAM address
+-Vram_addr <= (V128 or H256_n) & (V64 or H256_n) & (V32 or H256_n) & (V16 and H256) & (V8 and H256) & H128 & H64 & H32 & H16 & H8;
++Vram_addr <= (VCountF(7) or H256_n) & (VCountF(6) or H256_n) & (VCountF(5) or H256_n) & (VCountF(4) and H256) & (VCountF(3) and H256) &
++             ((H128 & H64 & H32 & H16 & H8) xor ((Flip & Flip & Flip & Flip & Flip) and (H256 & H256 & H256 & H256 & H256))); -- added: column = 31 - H in the active line
+ 
+ -- Real hardware has both WE and CE which are selected by K2 according to the state of the phase 2 clock
+ -- Altera block RAM has active high WE, original RAM had active low WE
+--- a/rtl/motion.vhd
++++ b/rtl/motion.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-12 for MiSTer-TATE (RT-SuperBreakout-AddFlip_20261212b): added flip: video counters mirrored, no buffer
+ -- Motion object generation circuitry for Atari Super Breakout
+ -- This generates the motion objects, three balls in the case of Super Breakout
+ -- 2017 James Sweet
+@@ -26,6 +27,7 @@
+ 			Display		: in  std_logic_vector(7 downto 0);
+ 			H256_s		: in  std_logic; -- 256H* on schematic
+ 			VCount		: in  std_logic_vector(7 downto 0);
++			Flip		: in  std_logic; -- added: 180 flip, VCount is already mirrored
+ 			HCount		: in  std_logic_vector(8 downto 0);
+ 			Tones_n		: out std_logic; -- Used by sound circuit, comes from decoder here
+ 			Ball1_n  	: out std_logic; 
+@@ -35,6 +37,8 @@
+ end motion;
+ 
+ architecture rtl of motion is
++
++signal Hpre		: std_logic_vector(7 downto 0); -- added: X preload (mirrored when flipped)
+ 
+ signal A		: std_logic;
+ signal B		: std_logic;
+@@ -100,6 +104,7 @@
+ 
+ begin
+ phi0 <= phi2;
++Hpre <= (x"E8" - Display) when Flip = '1' else Display; -- added: 232 - X mirrors the ball about the flip axis
+ 
+ H4 <= Hcount(2);
+ H8 <= Hcount(3);
+@@ -182,11 +187,11 @@
+ 
+ -- Ball 1 Horizontal ball position counter
+ -- This combines two 74LS163s at locations R5 and R6 on the PCB 
+-R5_6: process(clk6, H256_s, LDH1_n, Display)
++R5_6: process(clk6, H256_s, LDH1_n, Hpre)
+ begin
+ 	if rising_edge(clk6) then
+ 		if LDH1_n = '0' then -- preload the counter
+-			Ball1_Hpos <= Display;
++			Ball1_Hpos <= Hpre;
+ 		elsif H256_s = '1' then -- increment the counter
+ 			Ball1_Hpos <= Ball1_Hpos + '1';
+ 		end if;
+@@ -199,26 +204,26 @@
+ Ball1_Inh <= not(A and B and C and D);
+ 
+ -- Ball 1 video shift register
+-N7: process(clk6, Ball1_Inh, LDV1A_n, Vid)
++N7: process(clk6, Ball1_Inh, LDV1A_n, Vid, Flip)
+ begin
+ 	if LDV1A_n = '0' then
+ 			Ball1_reg <= Vid; -- Preload the register with a line from the motion object PROM
+ 	elsif rising_edge(clk6) then
+ 		if Ball1_Inh = '0' then
+-			Ball1_reg <= '0' & Ball1_reg(7 downto 1);
+-		end if;
+-	end if;
+-end process;
+-Ball1_n <= not Ball1_reg(0);
++			if Flip = '1' then Ball1_reg <= Ball1_reg(6 downto 0) & '0'; else Ball1_reg <= '0' & Ball1_reg(7 downto 1); end if;
++		end if;
++	end if;
++end process;
++Ball1_n <= not (Ball1_reg(7) and not Ball1_Inh) when Flip = '1' else not Ball1_reg(0);
+ 
+ 
+ -- Ball 2 Horizontal ball position counter
+ -- This combines two 74LS163s at locations P5 and P6 on the PCB 
+-P5_6: process(clk6, H256_s, LDH2_n, Display)
++P5_6: process(clk6, H256_s, LDH2_n, Hpre)
+ begin
+ 	if rising_edge(clk6) then
+ 		if LDH2_n = '0' then -- preload the counter
+-			Ball2_Hpos <= Display;
++			Ball2_Hpos <= Hpre;
+ 		elsif H256_s = '1' then -- increment the counter
+ 			Ball2_Hpos <= Ball2_Hpos + '1';
+ 		end if;
+@@ -231,26 +236,26 @@
+ Ball2_Inh <= not(E and F and H and J);
+ 
+ -- Ball 2 video shift register
+-L7: process(clk6, Ball2_Inh, LDV2A_n, Vid)
++L7: process(clk6, Ball2_Inh, LDV2A_n, Vid, Flip)
+ begin
+ 	if LDV2A_n = '0' then
+ 			Ball2_reg <= Vid; -- Preload the register with a line from the motion object PROM
+ 	elsif rising_edge(clk6) then
+ 		if Ball2_Inh = '0' then
+-			Ball2_reg <= '0' & Ball2_reg(7 downto 1);
+-		end if;
+-	end if;
+-end process;
+-Ball2_n <= not Ball2_reg(0);
++			if Flip = '1' then Ball2_reg <= Ball2_reg(6 downto 0) & '0'; else Ball2_reg <= '0' & Ball2_reg(7 downto 1); end if;
++		end if;
++	end if;
++end process;
++Ball2_n <= not (Ball2_reg(7) and not Ball2_Inh) when Flip = '1' else not Ball2_reg(0);
+ 
+ 
+ -- Ball 3 Horizontal ball position counter
+ -- This combines two 74LS163s at locations N5 and N6 on the PCB 
+-N5_6: process(clk6, H256_s, LDH3_n, Display)
++N5_6: process(clk6, H256_s, LDH3_n, Hpre)
+ begin
+ 	if rising_edge(clk6) then
+ 		if LDH3_n = '0' then -- preload the counter
+-			Ball3_Hpos <= Display;
++			Ball3_Hpos <= Hpre;
+ 		elsif H256_s = '1' then -- increment the counter
+ 			Ball3_Hpos <= Ball3_Hpos + '1';
+ 		end if;
+@@ -263,16 +268,16 @@
+ Ball3_Inh <= not(K and L and M and N);
+ 
+ -- Ball 3 video shift register
+-J7: process(clk6, Ball3_Inh, LDV3A_n, Vid)
++J7: process(clk6, Ball3_Inh, LDV3A_n, Vid, Flip)
+ begin
+ 	if LDV3A_n = '0' then
+ 			Ball3_reg <= Vid; -- Preload the register with a line from the motion object PROM
+ 	elsif rising_edge(clk6) then
+ 		if Ball3_Inh = '0' then
+-			Ball3_reg <= '0' & Ball3_reg(7 downto 1);
+-		end if;
+-	end if;
+-end process;
+-Ball3_n <= not Ball3_reg(0);
++			if Flip = '1' then Ball3_reg <= Ball3_reg(6 downto 0) & '0'; else Ball3_reg <= '0' & Ball3_reg(7 downto 1); end if;
++		end if;
++	end if;
++end process;
++Ball3_n <= not (Ball3_reg(7) and not Ball3_Inh) when Flip = '1' else not Ball3_reg(0);
+ 
+ end rtl;
+--- a/rtl/playfield.vhd
++++ b/rtl/playfield.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-12 for MiSTer-TATE (RT-SuperBreakout-AddFlip_20261212b): added flip: video counters mirrored, no buffer
+ -- Playfield generation circuitry for Atari Super Breakout
+ -- Several other games use a virtually identical circuit
+ -- (c)2017 James Sweet
+@@ -26,6 +27,7 @@
+ 			Display			: in  std_logic_vector(7 downto 0);
+ 			HCount			: in  std_logic_vector(8 downto 0);
+ 			VCount			: in  std_logic_vector(7 downto 0);
++			Flip			: in  std_logic; -- added: 180 flip, VCount is already mirrored
+ 			H256_s			: out std_logic; -- 256H* on schematic
+ 			HBlank			: in  std_logic;
+ 			VBlank			: in  std_logic;
+@@ -112,18 +114,20 @@
+ 
+ 
+ -- 74LS166 video shift register	
+-R3: process(clk6, P3_3, VBlank_n_s, char_data,shift_data)
++R3: process(clk6, P3_3, VBlank_n_s, char_data,shift_data,Flip)
+ begin
+ 	if VBlank_n_s = '0' then -- Connected Clear input
+ 		shift_data <= (others => '0');
+ 	elsif rising_edge(clk6) then 
+ 		if P3_3 = '0' then -- Parallel load
+ 			shift_data <= char_data;
++		elsif Flip = '1' then -- added: shift the other way, pixel order reversed
++			shift_data <= '0' & shift_data(7 downto 1);
+ 		else
+ 			shift_data <= shift_data(6 downto 0) & '0';
+ 		end if;
+ 	end if;
+-	QH <= shift_data(7);
++	if Flip = '1' then QH <= shift_data(0); else QH <= shift_data(7); end if;
+ end process;
+ 
+ 
+--- a/rtl/super_breakout.vhd
++++ b/rtl/super_breakout.vhd
+@@ -1,3 +1,4 @@
++-- Modified 2026-12-12 for MiSTer-TATE (RT-SuperBreakout-AddFlip_20261212b): added flip: video counters mirrored, no buffer
+ -- Top level file for FPGA implementation of Super Breakout arcade game by Atari
+ -- (c) 2017 James Sweet
+ --
+@@ -46,6 +47,7 @@
+ 	Video_RGB	: out std_logic_vector(8 downto 0);
+ 	CompSync_O	: out std_logic; -- Composite sync, sum this through a 1k resistor to composite video
+ 	SW1_I			: in std_logic_vector(7 downto 0);
++	Flip_I		: in std_logic; -- added: 180 flip by mirrored video counters (no frame store)
+ 
+ 
+ 	hs_O			: out std_logic;
+@@ -64,6 +66,11 @@
+ end super_breakout;
+ 
+ architecture rtl of super_breakout is
++
++signal VcountF			: std_logic_vector(7 downto 0); -- added: mirrored V for the video side
++signal hc_o				: std_logic_vector(8 downto 0); -- added: overlay H
++signal hcolor_o		: std_logic_vector(7 downto 0);
++signal vc_o				: std_logic_vector(7 downto 0);
+ 
+ --signal clk_12			: std_logic;
+ signal clk_6			: std_logic;
+@@ -182,7 +189,20 @@
+ -- r 3  g 3  b 3
+ -- https://github.com/mamedev/mame/blob/master/src/mame/layout/sbrkout.lay
+ 
+-process (hcolor,hcount,vcount,Video,Ball1_n,Ball2_n,Ball3_n)
++-- added: flip. Picture point h maps to 781-h (h = hcount, or hcount+384 for the 128-136 tail of the line), V to 223-V
++VcountF <= (x"DF" - Vcount) when Flip_I = '1' else Vcount;
++process (Flip_I, hcount)
++	variable hl, hs : integer range 0 to 1023;
++begin
++	if hcount(8) = '1' then hl := conv_integer(hcount); else hl := conv_integer(hcount) + 384; end if;
++	hs := (781 - hl) mod 1024;
++	if hs >= 512 then hs := hs - 384; end if;
++	if Flip_I = '1' then hc_o <= conv_std_logic_vector(hs, 9); else hc_o <= hcount; end if;
++end process;
++hcolor_o <= (255 - hc_o(7 downto 0)) when Flip_I = '1' else hcolor;
++vc_o <= VcountF;
++
++process (hcolor_o,hc_o,vc_o,Video,Ball1_n,Ball2_n,Ball3_n)
+ begin
+ 	if Video = '0' then
+ 		Video_RGB <= "000000000";
+@@ -191,25 +211,25 @@
+ 		if Ball1_n = '0' or Ball2_n = '0' or Ball3_n = '0' then
+ 			Video_RGB  <=  "111111000";
+ 		-- border
+-		elsif (unsigned(vcount) <= 7) or (unsigned(vcount) >= 218) or (unsigned(hcolor) = 0) or (hcount(8)='0') then
++		elsif (unsigned(vc_o) <= 7) or (unsigned(vc_o) >= 218) or (unsigned(hcolor_o) = 0) or (hc_o(8)='0') then
+ 			Video_RGB  <=  "111111111";
+ 		-- check for the wrap around (126)
+-		elsif  ((unsigned(hcolor)  >= 121 ) and (unsigned(hcolor) <=128) and (hcount(8)='0')) then
++		elsif  ((unsigned(hcolor_o)  >= 121 ) and (unsigned(hcolor_o) <=128) and (hc_o(8)='0')) then
+ 			 Video_RGB  <=  "010010111";
+ 		-- Blue Bar / Top
+-		elsif ( (unsigned(hcolor) >=0 ) and (unsigned(hcolor) <= 33) ) then
++		elsif ( (unsigned(hcolor_o) >=0 ) and (unsigned(hcolor_o) <= 33) ) then
+ 			 Video_RGB  <=  "010010111";
+ 		-- Orange Bar
+-		elsif  (( unsigned(hcolor)  >=34 ) and (unsigned(hcolor) <=65)) then
++		elsif  (( unsigned(hcolor_o)  >=34 ) and (unsigned(hcolor_o) <=65)) then
+ 			 Video_RGB  <=  "111100000";
+ 		-- Green Bar
+-		elsif  (( unsigned(hcolor)  >=66 ) and (unsigned(hcolor) <=97)) then
++		elsif  (( unsigned(hcolor_o)  >=66 ) and (unsigned(hcolor_o) <=97)) then
+ 			 Video_RGB  <=  "010110010";
+ 		-- Yellow Bar
+-		elsif  ((unsigned(hcolor)  >=98 ) and (unsigned(hcolor) <=129)) then
++		elsif  ((unsigned(hcolor_o)  >=98 ) and (unsigned(hcolor_o) <=129)) then
+ 			 Video_RGB  <=  "111111010";
+ 		-- Blue for paddle line
+-		elsif  (( unsigned(hcolor)  >=224) and (unsigned(hcolor) <=230)) then
++		elsif  (( unsigned(hcolor_o)  >=224) and (unsigned(hcolor_o) <=230)) then
+ 			 Video_RGB  <=  "010010111";
+ 		else
+ 			 Video_RGB  <=  "111111111";
+@@ -244,7 +264,8 @@
+ 		Clk12 => clk_12,
+ 		Display => Display,
+ 		HCount => HCount,
+-		VCount => VCount,
++		VCount => VcountF,
++		Flip => Flip_I,
+ 		H256_s => H256_s,
+ 		HBlank => HBlank,
+ 		VBlank => VBlank,
+@@ -269,7 +290,8 @@
+ 		PHI2 => phi2,
+ 		Display => Display,
+ 		H256_s => H256_s,
+-		VCount => VCount,
++		VCount => VcountF,
++		Flip => Flip_I,
+ 		HCount => HCount,
+ 		Tones_n => Tones_n,
+ 		Ball1_n => Ball1_n,
+@@ -310,6 +332,8 @@
+ 		VCount => VCount,
+ 		HCount => HCount,
+ 		Hsync_n => not Hsync,
++		VCountF => VcountF,
++		Flip => Flip_I,
+ 		Timer_Reset_n => Timer_Reset_n,
+ 		IntAck_n => IntAck_n,
+ 		IO_wr => IO_wr,

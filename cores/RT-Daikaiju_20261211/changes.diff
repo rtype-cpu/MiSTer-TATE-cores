@@ -1,0 +1,112 @@
+--- a/cores/Daikaiju/Daikaiju.sv
++++ b/cores/Daikaiju/Daikaiju.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-Daikaiju_20261211): retime to 15.625 kHz + fix of the board-flip background row order
+ module emu (`include "sys/emu_ports.vh");
+     assign ADC_BUS = 'z;
+     assign USER_OUT = '1;
+@@ -36,7 +37,7 @@
+     endfunction
+ 
+     localparam CONF_STR = {
+-        "DAIKAIJU;;",
++        "DaiRetime;;",
+         // Layout follows HeavyUnit: Video Settings and Game Settings pages,
+         // then the MRA DIP Switches page (MiSTer shows DIP only at top level).
+         "P1,Video Settings;",
+--- a/cores/Daikaiju/rtl/video_geometry.sv
++++ b/cores/Daikaiju/rtl/video_geometry.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-Daikaiju_20261211): retime to 15.625 kHz + fix of the board-flip background row order
+ module daikaiju_video_geometry (
+     input  logic signed [4:0] hsize,
+     input  logic signed [6:0] hposition,
+@@ -39,12 +40,12 @@
+             // Keep the picture centered as its width changes, then apply the
+             // user's position offset. The window wraps only through blanking.
+             h_start = $signed(hposition) - ($signed(hsize) * 11'sd16);
+-            if (h_start < 0) h_start = h_start + 400;
+-            if (h_start >= 400) h_start = h_start - 400;
++            if (h_start < 0) h_start = h_start + 384;
++            if (h_start >= 384) h_start = h_start - 384;
+         end
+ 
+         if (h_counter >= h_start) h_distance = h_counter - h_start;
+-        else h_distance = h_counter + 400 - h_start;
++        else h_distance = h_counter + 384 - h_start;
+ 
+         source_x = h_distance;
+         if (adjust_enable) begin
+@@ -78,7 +79,7 @@
+             display_y = v_counter;
+         end
+ 
+-        next_line = (v_counter == 9'd249) ? 0 : v_counter + 1;
++        next_line = (v_counter == 9'd263) ? 0 : v_counter + 1;
+         next_source_y = next_line;
+         if (adjust_enable && (next_line >= v_start) &&
+             (next_line < v_start + 224))
+--- a/cores/Daikaiju/rtl/video_renderer.sv
++++ b/cores/Daikaiju/rtl/video_renderer.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-Daikaiju_20261211): retime to 15.625 kHz + fix of the board-flip background row order
+ `default_nettype none
+ 
+ // A74 renderer for the MAME 0.289 daikaiju_state::screen_update contract.
+@@ -146,8 +147,12 @@
+ 
+         // scrolly = -byte0. The 8-bit arithmetic is intentionally modulo
+         // 256, as are MAME's tile origins and the horizontal wrap copy.
++        // Flip: board draws sy = 248 - (8*row - scroll) with the tile flipped,
++        // so the tilemap source line is 255 - y + scroll (tile row AND line
++        // inside the tile both mirror). The old form mirrored only the line
++        // inside each tile, leaving the playfield mirrored on screen.
+         if (render_flip)
+-            background_y_calc = render_y[7:0] - 8'd248 + (8'd0 - current_scroll[7:0]);
++            background_y_calc = 8'd255 - render_y[7:0] + current_scroll[7:0];
+         else
+             background_y_calc = render_y[7:0] - (8'd0 - current_scroll[7:0]);
+ 
+@@ -156,10 +161,7 @@
+         map_entry_calc = {map_entry_hi_q,map_entry_lo_q};
+         background_code_calc = {map_entry_calc[11:8], map_entry_calc[7:0]};
+         background_color_calc = map_entry_calc[15:12];
+-        if (render_flip)
+-            background_source_y_calc = 3'd7 - background_y_calc[2:0];
+-        else
+-            background_source_y_calc = background_y_calc[2:0];
++        background_source_y_calc = background_y_calc[2:0];
+     end
+ 
+     wire signed [10:0] sprite_y_origin_raw =
+--- a/cores/Daikaiju/rtl/video_timing.sv
++++ b/cores/Daikaiju/rtl/video_timing.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-11 for MiSTer-TATE (RT-Daikaiju_20261211): retime to 15.625 kHz + fix of the board-flip background row order
+ module daikaiju_video_timing (
+     input  logic       clk_sys,
+     output logic       ce_pixel,
+@@ -9,8 +10,10 @@
+     output logic       active_video
+ );
+     localparam int PIXEL_DIV = 8;
+-    localparam int H_TOTAL = 400;
+-    localparam int V_TOTAL = 250;
++    // Retimed test build: Taito 6 MHz board-standard raster 384 x 264
++    // (15.625 kHz H, 59.19 Hz V) instead of 400 x 250 (15.0 kHz, 60 Hz).
++    localparam int H_TOTAL = 384;
++    localparam int V_TOTAL = 264;
+ 
+     logic [2:0] pixel_phase = '0;
+     initial begin
+@@ -21,8 +24,8 @@
+     assign ce_pixel = (pixel_phase == 3'(PIXEL_DIV - 1));
+     assign ce_prepare = (pixel_phase == 3'(PIXEL_DIV - 2));
+     assign active_video = (h_count < 256) && (v_count >= 16) && (v_count < 240);
+-    assign hsync_n = !((h_count >= 304) && (h_count < 336));
+-    assign vsync_n = !((v_count >= 244) && (v_count < 247));
++    assign hsync_n = !((h_count >= 288) && (h_count < 320));
++    assign vsync_n = !((v_count >= 248) && (v_count < 251));
+ 
+     always @(posedge clk_sys) begin
+         pixel_phase <= pixel_phase + 1'b1;
