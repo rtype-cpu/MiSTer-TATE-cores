@@ -1,3 +1,11 @@
+--- a/ys16/README.md
++++ b/ys16/README.md
+@@ -8,3 +8,5 @@
+ - Behaviour follows MAME's yunsun16.cpp.
+ 
+ Built on [JTFRAME](https://github.com/jotego/jtcores) by Jose Tejada (jotego). GPL-3.0.
++
++Added feature: 180° screen flip for rotated cabinets. The original board has no screen flip.
 --- a/ys16/cfg/macros.def
 +++ b/ys16/cfg/macros.def
 @@ -8,6 +8,9 @@

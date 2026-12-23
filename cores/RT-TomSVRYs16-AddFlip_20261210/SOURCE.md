@@ -21,9 +21,10 @@ Changed files, each starting with a dated change line. That comment line was add
 
 Other changed files (no comment line added):
 
+- `ys16/README.md`
 - `ys16/cfg/macros.def`
 
 Licence text: `tree/LICENSE` (from upstream).
 The change is released under the same licence as the upstream core.
 
-Build: open the Quartus project in `tree/` (.qpf) and compile it for the DE10-Nano, as for the upstream core. Quartus 17.0.2 was used.
+Build: the core is built inside https://github.com/jotego/jtcores at commit bfced64, as upstream builds it. Clone jtcores at that commit with its submodules, copy `tree/ys16` to `cores/ys16` there, then build as upstream: `jtcore ys16 -mister`. See `tree/docs/how_the_cores_are_built.md`. Quartus 17.0.2 was used.
