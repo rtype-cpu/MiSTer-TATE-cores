@@ -36,10 +36,10 @@ index 0965a6a..6ca7443 100644
  					{
 diff --git a/kiosk.cpp b/kiosk.cpp
 new file mode 100644
-index 0000000..ca9d908
+index 0000000..30a92ee
 --- /dev/null
 +++ b/kiosk.cpp
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,228 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <unistd.h>
@@ -53,6 +53,7 @@ index 0000000..ca9d908
 +#include "input.h"
 +#include "joymapping.h"
 +#include "kiosk.h"
++#include "kiosk_turned.h"
 +
 +#define HOLD_SHOW_MS  2000
 +#define HOLD_EXIT_MS  5000
@@ -132,9 +133,109 @@ index 0000000..ca9d908
 +	OsdWrite(6, "     Let go to play on");
 +}
 +
++static struct { char opt[32]; int ex; uint32_t was, now; } unturned[4];
++static int unturned_count = 0;
++static bool turned_game = false;
++
++static bool is_turned_game(const char *mra)
++{
++	char path[1024] = {};
++	FILE *f = fopen(KIOSK_TURNED_FILE, "r");
++	if (!f) return false;
++	size_t len = fread(path, 1, sizeof(path) - 1, f);
++	fclose(f);
++	return len && !strcmp(path, mra);
++}
++
++// Finds the next option of the core from index i on: its bits in opt, the text the menu shows as result.
++static const char *next_option(int *i, char *opt, int size, int *ex)
++{
++	char *p;
++	while (*i < 512 && (p = user_io_get_confstr((*i)++)))
++	{
++		while (p[0] && p[1] && strchr("HhDd", p[0])) p += 2;
++		if (p[0] == 'P' && p[1]) p += 2;
++		if (p[0] != 'O' && p[0] != 'o') continue;
++		*ex = p[0] == 'o';
++		p += (p[1] == 'X') ? 2 : 1;
++		char *item = strchr(p, ',');
++		if (!item || item - p >= size) continue;
++		snprintf(opt, size, "%.*s", (int)(item - p), p);
++		return item + 1;
++	}
++	return NULL;
++}
++
++// Cores with a line for vertical games and one for the others on the same bits: is there one that ships turned?
++static bool has_turned_twin(const char *opt, int ex)
++{
++	char other[32];
++	int other_ex, i = 2;
++	while (const char *item = next_option(&i, other, sizeof(other), &other_ex))
++	{
++		if (other_ex == ex && !strcmp(other, opt) && kiosk_ships_turned(item)) return true;
++	}
++	return false;
++}
++
++static void unturn(int (*choose)(const char *, int))
++{
++	char opt[32];
++	int ex, i = 2;
++	while (const char *item = next_option(&i, opt, sizeof(opt), &ex))
++	{
++		uint32_t value = user_io_status_get(opt, ex);
++		int now = choose(item, value);
++		if (now < 0 || unturned_count >= 4) continue;
++		if (!kiosk_ships_turned(item) && has_turned_twin(opt, ex)) continue;
++		auto &u = unturned[unturned_count++];
++		strcpy(u.opt, opt);
++		u.ex = ex;
++		u.was = value;
++		u.now = now;
++		printf("Turned screen: option %s: %u -> %d\n", opt, value, now);
++		user_io_status_set(opt, now, ex);
++	}
++}
++
++void kiosk_keep_unturned(const char *mra)
++{
++	unturned_count = 0;
++	turned_game = is_turned_game(mra);
++	if (turned_game) unturn(kiosk_unturned_value);
++}
++
++// The core says that it still turns the picture: its labels may name the screen.
++static void check_still_turned()
++{
++	static unsigned long timer = 0;
++	if (!turned_game || !video_get_rotated()) { timer = 0; return; }
++	if (!timer) timer = GetTimer(1000);
++	if (!CheckTimer(timer)) return;
++	turned_game = false;
++	unturn(kiosk_other_orientation);
++}
++
++void kiosk_status_to_save(char *status, int size)
++{
++	for (int i = 0; i < unturned_count; i++)
++	{
++		int start, end;
++		if (user_io_status_get(unturned[i].opt, unturned[i].ex) != unturned[i].now) continue;
++		if (!user_io_status_bits(unturned[i].opt, &start, &end, unturned[i].ex)) continue;
++		for (int bit = start; bit <= end && bit < size * 8; bit++)
++		{
++			char mask = 1 << (bit % 8);
++			if (unturned[i].was >> (bit - start) & 1) status[bit / 8] |= mask;
++			else status[bit / 8] &= ~mask;
++		}
++	}
++}
++
 +void kiosk_poll()
 +{
 +	static int last_cells = -1;
++	check_still_turned();
 +	if (is_menu() || (user_io_osd_is_visible() && !bar_visible)) hold_dev = -1;
 +	if (hold_dev < 0)
 +	{
@@ -169,14 +270,15 @@ index 0000000..ca9d908
 +}
 diff --git a/kiosk.h b/kiosk.h
 new file mode 100644
-index 0000000..cbd06b9
+index 0000000..853503f
 --- /dev/null
 +++ b/kiosk.h
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,20 @@
 +#ifndef KIOSK_H
 +#define KIOSK_H
 +
 +#define KIOSK_UNLOCK_FILE "/tmp/kiosk_unlock"
++#define KIOSK_TURNED_FILE "/tmp/kiosk_turned_game"
 +
 +bool kiosk_locked();
 +// True while the game list is up: it reports problems itself, so MiSTer's own messages stay off it.
@@ -186,6 +288,139 @@ index 0000000..cbd06b9
 +void kiosk_fb(bool enable);
 +void kiosk_start_button(int dev, int pressed);
 +void kiosk_poll();
++// For a game that the list started on an HDMI screen turned on its side: the core doesn't turn the picture.
++void kiosk_keep_unturned(const char *mra);
++// The status bits as the user saved them, without that change.
++void kiosk_status_to_save(char *status, int size);
++
++#endif
+diff --git a/kiosk_turned.cpp b/kiosk_turned.cpp
+new file mode 100644
+index 0000000..a204db4
+--- /dev/null
++++ b/kiosk_turned.cpp
+@@ -0,0 +1,104 @@
++#include <stdio.h>
++#include <string.h>
++#include <strings.h>
++#include "kiosk_turned.h"
++
++static bool starts(const char *text, const char *start)
++{
++	return !strncasecmp(text, start, strlen(start));
++}
++
++static bool has(const char *text, const char *part)
++{
++	return strcasestr(text, part) != 0;
++}
++
++// Copies one of the comma separated fields, without the spaces around it.
++static bool field(const char *item, int index, char *out, int size)
++{
++	while (index--)
++	{
++		item = strchr(item, ',');
++		if (!item) return false;
++		item++;
++	}
++
++	while (*item == ' ') item++;
++	int len = strcspn(item, ",");
++	while (len && item[len - 1] == ' ') len--;
++	if (len >= size) len = size - 1;
++	memcpy(out, item, len);
++	out[len] = 0;
++	return true;
++}
++
++// "Vert", "Yes", "Auto": the picture may be turned for a screen that stands upright.
++static bool turns_by_default(const char *label)
++{
++	return starts(label, "vert") || starts(label, "yes") || starts(label, "auto") || starts(label, "game")
++		|| !strcasecmp(label, "on") || starts(label, "rotate (");
++}
++
++// "90 CW", "Rotate 270", "CCW (TATE)": turned by a named amount.
++static bool turns_by_name(const char *label)
++{
++	return !starts(label, "no") && (has(label, "90") || has(label, "270") || has(label, "cw") || has(label, "clockwise"));
++}
++
++// "Horz", "No (Original)", "Off", "Native": the picture as the board draws it.
++static bool unturned(const char *label)
++{
++	if (has(label, "flip") || has(label, "180")) return false;
++	return starts(label, "hor") || !strcasecmp(label, "no") || starts(label, "no ") || starts(label, "no(") || starts(label, "off")
++		|| starts(label, "normal") || starts(label, "native") || starts(label, "original");
++}
++
++// Options that say which way to turn, or that do something else.
++static bool rotation_option(const char *name, const char *first_label)
++{
++	if (has(name, "cw") || has(name, "180") || has(name, "direction") || has(name, "controls") || starts(name, "crt")) return false;
++	return has(name, "orientation") || has(name, "rotat") || starts(first_label, "rotate (");
++}
++
++// The first value whose label starts with this and names no direction or flip.
++static int first(const char *item, const char *start)
++{
++	char label[64];
++	for (int i = 0; field(item, i + 1, label, sizeof(label)); i++)
++	{
++		if (starts(label, start) && !has(label, "flip") && !turns_by_name(label)) return i;
++	}
++	return -1;
++}
++
++bool kiosk_ships_turned(const char *item)
++{
++	char text[64], label[64];
++	if (!field(item, 0, text, sizeof(text)) || !field(item, 1, label, sizeof(label)) || !rotation_option(text, label)) return false;
++	return turns_by_default(label) || turns_by_name(label);
++}
++
++int kiosk_other_orientation(const char *item, int value)
++{
++	char text[64], label[64];
++	if (!field(item, 0, text, sizeof(text)) || !has(text, "orientation")) return -1;
++	if (!field(item, value + 1, label, sizeof(label)) || !starts(label, "hor") || has(label, "flip")) return -1;
++	return first(item, "vert");
++}
++
++int kiosk_unturned_value(const char *item, int value)
++{
++	char text[64], label[64];
++	if (!field(item, 0, text, sizeof(text)) || !field(item, 1, label, sizeof(label)) || !rotation_option(text, label)) return -1;
++	bool turned_as_shipped = kiosk_ships_turned(item);
++	if (!field(item, value + 1, label, sizeof(label)) || has(label, "flip")) return -1;
++
++	// "Native,90 CW,90 CCW,Horizontal": native is upright here.
++	int horizontal = first(item, "hor");
++	if (starts(label, "native") && horizontal >= 0) return horizontal;
++
++	// Where a core ships unturned, a direction in the saved settings is how that game gets its picture right.
++	if (!turns_by_default(label) && !(turned_as_shipped && turns_by_name(label))) return -1;
++	for (int i = 0; field(item, i + 1, label, sizeof(label)); i++) if (unturned(label)) return i;
++	return -1;
++}
+diff --git a/kiosk_turned.h b/kiosk_turned.h
+new file mode 100644
+index 0000000..0168a74
+--- /dev/null
++++ b/kiosk_turned.h
+@@ -0,0 +1,13 @@
++#ifndef KIOSK_TURNED_H
++#define KIOSK_TURNED_H
++
++// item: an option of a core as its menu names it, "Orientation,Vert,Horz". value: what is selected now.
++
++// The value that leaves the game's picture as the board draws it, or -1 when nothing has to change.
++int kiosk_unturned_value(const char *item, int value);
++// The option turns the picture unless the user changed it.
++bool kiosk_ships_turned(const char *item);
++// Some cores name the screen instead of the picture, so "Horizontal" turns it: the value for a vertical screen, or -1.
++int kiosk_other_orientation(const char *item, int value);
 +
 +#endif
 diff --git a/menu.cpp b/menu.cpp
@@ -251,3 +486,35 @@ index c7efa57..a6ca7cb 100644
  	if (menustate <= MENU_INFO)
  	{
  		OSD_PrintInfo(message, &width, &height, frame);
+diff --git a/user_io.cpp b/user_io.cpp
+index 59a79a2..dd2d4f2 100644
+--- a/user_io.cpp
++++ b/user_io.cpp
+@@ -42,6 +42,7 @@
+ #include "frame_timer.h"
+ #include "scaler.h"
+ #include "support.h"
++#include "kiosk.h"
+ 
+ sd_service_t sd_service = nullptr;
+ void (*core_poll)() = nullptr;
+@@ -375,7 +376,10 @@ void user_io_status_set(const char *opt, uint32_t value, int ex)
+ 
+ int user_io_status_save(const char *filename)
+ {
+-	return FileSaveConfig(filename, cur_status, sizeof(cur_status));
++	char status[sizeof(cur_status)];
++	memcpy(status, cur_status, sizeof(status));
++	kiosk_status_to_save(status, sizeof(status));
++	return FileSaveConfig(filename, status, sizeof(status));
+ }
+ 
+ void user_io_status_reset()
+@@ -1488,6 +1492,7 @@ void user_io_init(const char *path, const char *xml)
+ 
+ 				if (xml && isXmlName(xml) == 2) mgl_apply_options(config_found);
+ 				user_io_status_set("[0]", 1);
++				if (xml && isXmlName(xml) == 1) kiosk_keep_unturned(xml);
+ 			}
+ 
+ 			name = user_io_create_config_name();

@@ -11,6 +11,7 @@
 #include "input.h"
 #include "joymapping.h"
 #include "kiosk.h"
+#include "kiosk_turned.h"
 
 #define HOLD_SHOW_MS  2000
 #define HOLD_EXIT_MS  5000
@@ -90,9 +91,109 @@ static void draw_bar(int cells)
 	OsdWrite(6, "     Let go to play on");
 }
 
+static struct { char opt[32]; int ex; uint32_t was, now; } unturned[4];
+static int unturned_count = 0;
+static bool turned_game = false;
+
+static bool is_turned_game(const char *mra)
+{
+	char path[1024] = {};
+	FILE *f = fopen(KIOSK_TURNED_FILE, "r");
+	if (!f) return false;
+	size_t len = fread(path, 1, sizeof(path) - 1, f);
+	fclose(f);
+	return len && !strcmp(path, mra);
+}
+
+// Finds the next option of the core from index i on: its bits in opt, the text the menu shows as result.
+static const char *next_option(int *i, char *opt, int size, int *ex)
+{
+	char *p;
+	while (*i < 512 && (p = user_io_get_confstr((*i)++)))
+	{
+		while (p[0] && p[1] && strchr("HhDd", p[0])) p += 2;
+		if (p[0] == 'P' && p[1]) p += 2;
+		if (p[0] != 'O' && p[0] != 'o') continue;
+		*ex = p[0] == 'o';
+		p += (p[1] == 'X') ? 2 : 1;
+		char *item = strchr(p, ',');
+		if (!item || item - p >= size) continue;
+		snprintf(opt, size, "%.*s", (int)(item - p), p);
+		return item + 1;
+	}
+	return NULL;
+}
+
+// Cores with a line for vertical games and one for the others on the same bits: is there one that ships turned?
+static bool has_turned_twin(const char *opt, int ex)
+{
+	char other[32];
+	int other_ex, i = 2;
+	while (const char *item = next_option(&i, other, sizeof(other), &other_ex))
+	{
+		if (other_ex == ex && !strcmp(other, opt) && kiosk_ships_turned(item)) return true;
+	}
+	return false;
+}
+
+static void unturn(int (*choose)(const char *, int))
+{
+	char opt[32];
+	int ex, i = 2;
+	while (const char *item = next_option(&i, opt, sizeof(opt), &ex))
+	{
+		uint32_t value = user_io_status_get(opt, ex);
+		int now = choose(item, value);
+		if (now < 0 || unturned_count >= 4) continue;
+		if (!kiosk_ships_turned(item) && has_turned_twin(opt, ex)) continue;
+		auto &u = unturned[unturned_count++];
+		strcpy(u.opt, opt);
+		u.ex = ex;
+		u.was = value;
+		u.now = now;
+		printf("Turned screen: option %s: %u -> %d\n", opt, value, now);
+		user_io_status_set(opt, now, ex);
+	}
+}
+
+void kiosk_keep_unturned(const char *mra)
+{
+	unturned_count = 0;
+	turned_game = is_turned_game(mra);
+	if (turned_game) unturn(kiosk_unturned_value);
+}
+
+// The core says that it still turns the picture: its labels may name the screen.
+static void check_still_turned()
+{
+	static unsigned long timer = 0;
+	if (!turned_game || !video_get_rotated()) { timer = 0; return; }
+	if (!timer) timer = GetTimer(1000);
+	if (!CheckTimer(timer)) return;
+	turned_game = false;
+	unturn(kiosk_other_orientation);
+}
+
+void kiosk_status_to_save(char *status, int size)
+{
+	for (int i = 0; i < unturned_count; i++)
+	{
+		int start, end;
+		if (user_io_status_get(unturned[i].opt, unturned[i].ex) != unturned[i].now) continue;
+		if (!user_io_status_bits(unturned[i].opt, &start, &end, unturned[i].ex)) continue;
+		for (int bit = start; bit <= end && bit < size * 8; bit++)
+		{
+			char mask = 1 << (bit % 8);
+			if (unturned[i].was >> (bit - start) & 1) status[bit / 8] |= mask;
+			else status[bit / 8] &= ~mask;
+		}
+	}
+}
+
 void kiosk_poll()
 {
 	static int last_cells = -1;
+	check_still_turned();
 	if (is_menu() || (user_io_osd_is_visible() && !bar_visible)) hold_dev = -1;
 	if (hold_dev < 0)
 	{

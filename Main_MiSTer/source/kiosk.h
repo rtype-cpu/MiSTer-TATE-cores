@@ -2,6 +2,7 @@
 #define KIOSK_H
 
 #define KIOSK_UNLOCK_FILE "/tmp/kiosk_unlock"
+#define KIOSK_TURNED_FILE "/tmp/kiosk_turned_game"
 
 bool kiosk_locked();
 // True while the game list is up: it reports problems itself, so MiSTer's own messages stay off it.
@@ -11,5 +12,9 @@ void kiosk_close_osd();
 void kiosk_fb(bool enable);
 void kiosk_start_button(int dev, int pressed);
 void kiosk_poll();
+// For a game that the list started on an HDMI screen turned on its side: the core doesn't turn the picture.
+void kiosk_keep_unturned(const char *mra);
+// The status bits as the user saved them, without that change.
+void kiosk_status_to_save(char *status, int size);
 
 #endif
