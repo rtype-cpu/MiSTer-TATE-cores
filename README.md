@@ -6,6 +6,8 @@ Each folder under `cores/` is one core file: `SOURCE.md` (upstream repository an
 how to build), `changes.diff` (the change against that commit) and the licence text. The full source trees are attached
 to the MiSTer-TATE release as `<core file name>-source.tar.gz`.
 
+`Main_MiSTer/` is the changed MiSTer main program that TATE Arcade runs, with its complete source.
+
 The MiSTer-TATE script and its game data are under the MIT licence; they are not in this repository. Every core here is a separate work and keeps the licence of the core it is built from. The cores are the work of their authors, named below;
 only the small changes listed here were added.
 
