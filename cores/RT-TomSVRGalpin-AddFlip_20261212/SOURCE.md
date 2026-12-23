@@ -24,4 +24,11 @@ Other changed files (no comment line added):
 Licence text: `tree/LICENSE` (from upstream).
 The change is released under the same licence as the upstream core.
 
-Build: the core is built inside https://github.com/jotego/jtcores at commit bfced64, as upstream builds it. Clone jtcores at that commit with its submodules, copy `tree/galpin` to `cores/galpin` there, then build as upstream: `jtcore galpin -mister`. See `tree/docs/how_the_cores_are_built.md`. Quartus 17.0.2 was used.
+Build: the core is built inside https://github.com/jotego/jtcores at commit bfced64, in jotego's Docker image `jotego/jtcore20` (Quartus 20.1.1 Lite), as upstream builds it. The exact steps are in `tree/.github/workflows/build.yaml`. In short:
+
+1. Clone jtcores at commit bfced64 and fetch the submodules that the workflow file lists.
+2. Copy `tree/galpin` to `cores/galpin` in that clone.
+3. Copy `tree/logo/logodata.hex` and `tree/logo/logomap.hex` into `cores/galpin/hdl/`.
+4. In the image, run `jtutil seed --max-trials 4 galpin -mister --nodbg --nolinter`. The core file is written to `release/mister/`.
+
+The build writes its date and time into the core file, so a rebuild differs from the released file in those bytes.

@@ -25,4 +25,12 @@ Changed files, each starting with a dated change line. That comment line was add
 Licence text: `tree/LICENSE` (from upstream); for the jtcores file: `jtcores/LICENSE` (GPL-3.0, from jotego/jtcores).
 The change is released under the same licence as the upstream core.
 
-Build: clone jotego/jtcores at commit bfced64 with its submodules, copy `tree/sqix` to `cores/sqix` there, replace `modules/jt8051/hdl/jt8051_regs.v` with the file from `jtcores/` (or apply `jtcores-changes.diff`), then build as upstream: `jtcore sqix -mister`. See `tree/docs/how_the_cores_are_built.md`. Quartus 17.0.2 was used.
+Build: the core is built inside https://github.com/jotego/jtcores at commit bfced64, in jotego's Docker image `jotego/jtcore20` (Quartus 20.1.1 Lite), as upstream builds it. The exact steps are in `tree/.github/workflows/build.yaml`. In short:
+
+1. Clone jtcores at commit bfced64 and fetch the submodules that the workflow file lists.
+2. Copy `tree/sqix` to `cores/sqix` in that clone.
+3. Copy `tree/logo/logodata.hex` and `tree/logo/logomap.hex` into `cores/sqix/hdl/`.
+4. Replace `modules/jt8051/hdl/jt8051_regs.v` with the file from `jtcores/` (or apply `jtcores-changes.diff`).
+5. In the image, run `jtutil seed --max-trials 4 sqix -mister --nodbg --nolinter`. The core file is written to `release/mister/`.
+
+The build writes its date and time into the core file, so a rebuild differs from the released file in those bytes. Built from this archive with the date and time of the original build put back, the result is identical to the released file.
