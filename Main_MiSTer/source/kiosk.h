@@ -14,6 +14,8 @@ void kiosk_close_osd();
 void kiosk_fb(bool enable);
 void kiosk_start_button(int dev, int pressed);
 void kiosk_poll();
+// The command load_core. A game that somebody played has its scores saved first.
+void kiosk_load_core(const char *path);
 // For a game that the list started on an HDMI screen turned on its side: the core doesn't turn the picture.
 void kiosk_keep_unturned(const char *mra);
 // The status bits as the user saved them, without that change and without the flip of kiosk_flip.h.

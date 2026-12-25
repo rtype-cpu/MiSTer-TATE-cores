@@ -19,7 +19,7 @@ index ad70709..01c7053 100644
  }
  
 diff --git a/input.cpp b/input.cpp
-index 0965a6a..0198547 100644
+index 0965a6a..a2bd25c 100644
 --- a/input.cpp
 +++ b/input.cpp
 @@ -23,6 +23,8 @@
@@ -94,20 +94,27 @@ index 0965a6a..0198547 100644
  							int edev = i;
  							int dev = i;
  							if (input[i].bind >= 0) edev = input[i].bind; // mouse to event
-@@ -6276,6 +6299,7 @@ int input_test(int getchar)
+@@ -6276,12 +6299,9 @@ int input_test(int getchar)
  					cmd[len] = 0;
  					printf("MiSTer_cmd: %s\n", cmd);
  					if (!strncmp(cmd, "fb_cmd", 6)) video_cmd(cmd);
 +					else if (!strncmp(cmd, "kiosk_fb ", 9)) kiosk_fb(cmd[9] == '1');
  					else if (!strncmp(cmd, "video_mode ", 11)) video_mode_cmd(cmd + 11);
- 					else if (!strncmp(cmd, "load_core ", 10))
+-					else if (!strncmp(cmd, "load_core ", 10))
+-					{
+-						if(isXmlName(cmd)) xml_load(cmd + 10);
+-						else fpga_load_rbf(cmd + 10);
+-					}
++					else if (!strncmp(cmd, "load_core ", 10)) kiosk_load_core(cmd + 10);
+ 					else if (!strncmp(cmd, "screenshot", 10))
  					{
+ 						char *p = cmd + 10;
 diff --git a/kiosk.cpp b/kiosk.cpp
 new file mode 100644
-index 0000000..d060b1d
+index 0000000..48e2bfb
 --- /dev/null
 +++ b/kiosk.cpp
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,287 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <unistd.h>
@@ -134,6 +141,8 @@ index 0000000..d060b1d
 +static unsigned long hold_exit = 0;
 +static bool bar_visible = false;
 +static bool scores_saved = false;
++static char next_core[1024] = {};        // what to load once the scores of this game are saved
++static unsigned long save_end = 0;
 +
 +bool kiosk_locked()
 +{
@@ -315,12 +324,52 @@ index 0000000..d060b1d
 +	if (size == KIOSK_STATUS_SIZE) kiosk_flip_unset(status);
 +}
 +
++static void load_core(const char *path)
++{
++	if (isXmlName(path)) xml_load(path);
++	else fpga_load_rbf(path);
++}
++
++// With the OSD open, as while Start is held: only then do cores hand out their scores.
++void kiosk_load_core(const char *path)
++{
++	if (!kiosk_locked() || !kiosk_input_used() || !is_arcade() || !arcade_has_nvm())
++	{
++		load_core(path);
++		return;
++	}
++	snprintf(next_core, sizeof(next_core), "%s", path);
++	save_end = GetTimer(HOLD_EXIT_MS - HOLD_SHOW_MS);
++	OsdSetSize(8);
++	OsdSetTitle("Next game");
++	OsdEnable(0);
++	for (int i = 0; i < OsdGetSize(); i++) OsdWrite(i);
++	OsdWrite(3, "        SAVING SCORES");
++}
++
++static void save_then_load()
++{
++	bool ready = spi_uio_cmd(UIO_CHK_UPLOAD);
++	if (ready) arcade_nvm_save();
++	else if (!CheckTimer(save_end)) return;
++	OsdDisable();
++	char path[sizeof(next_core)];
++	strcpy(path, next_core);
++	next_core[0] = 0;
++	load_core(path);
++}
++
 +void kiosk_poll()
 +{
 +	static int last_cells = -1;
 +	note_direct_video();
 +	kiosk_input_poll();
 +	check_still_turned();
++	if (next_core[0])
++	{
++		save_then_load();
++		return;
++	}
 +	if (is_menu() || (user_io_osd_is_visible() && !bar_visible)) hold_dev = -1;
 +	if (hold_dev < 0)
 +	{
@@ -355,10 +404,10 @@ index 0000000..d060b1d
 +}
 diff --git a/kiosk.h b/kiosk.h
 new file mode 100644
-index 0000000..f2fe892
+index 0000000..2db5911
 --- /dev/null
 +++ b/kiosk.h
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,24 @@
 +#ifndef KIOSK_H
 +#define KIOSK_H
 +
@@ -375,6 +424,8 @@ index 0000000..f2fe892
 +void kiosk_fb(bool enable);
 +void kiosk_start_button(int dev, int pressed);
 +void kiosk_poll();
++// The command load_core. A game that somebody played has its scores saved first.
++void kiosk_load_core(const char *path);
 +// For a game that the list started on an HDMI screen turned on its side: the core doesn't turn the picture.
 +void kiosk_keep_unturned(const char *mra);
 +// The status bits as the user saved them, without that change and without the flip of kiosk_flip.h.
@@ -472,10 +523,10 @@ index 0000000..bf8f05b
 +#endif
 diff --git a/kiosk_input.cpp b/kiosk_input.cpp
 new file mode 100644
-index 0000000..bdd84ab
+index 0000000..8a2afc4
 --- /dev/null
 +++ b/kiosk_input.cpp
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,173 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -639,6 +690,8 @@ index 0000000..bdd84ab
 +	return silent;
 +}
 +
++bool kiosk_input_used() { return last_event != 0; }
++
 +void kiosk_input_poll()
 +{
 +	int64_t now = now_ms();
@@ -649,10 +702,10 @@ index 0000000..bdd84ab
 +}
 diff --git a/kiosk_input.h b/kiosk_input.h
 new file mode 100644
-index 0000000..6a85d09
+index 0000000..8194d5c
 --- /dev/null
 +++ b/kiosk_input.h
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,23 @@
 +#ifndef KIOSK_INPUT_H
 +#define KIOSK_INPUT_H
 +
@@ -672,6 +725,8 @@ index 0000000..6a85d09
 +void kiosk_input_mouse(int dev, const uint8_t *data);
 +void kiosk_input_poll();
 +bool kiosk_silent();
++// Somebody has used the controls since this game started.
++bool kiosk_input_used();
 +
 +#endif
 diff --git a/kiosk_turned.cpp b/kiosk_turned.cpp
@@ -866,6 +921,31 @@ index c7efa57..a6ca7cb 100644
  	if (menustate <= MENU_INFO)
  	{
  		OSD_PrintInfo(message, &width, &height, frame);
+diff --git a/support/arcade/mra_loader.cpp b/support/arcade/mra_loader.cpp
+index 8546db9..8507d0c 100644
+--- a/support/arcade/mra_loader.cpp
++++ b/support/arcade/mra_loader.cpp
+@@ -63,6 +63,8 @@ static int  nvram_idx  = 0;
+ static int  nvram_size = 0;
+ static char nvram_name[200] = {};
+ 
++bool arcade_has_nvm() { return nvram_idx && nvram_size; }
++
+ void arcade_nvm_save()
+ {
+ 	if(nvram_idx && nvram_size)
+diff --git a/support/arcade/mra_loader.h b/support/arcade/mra_loader.h
+index ad5c0ff..0ee2022 100644
+--- a/support/arcade/mra_loader.h
++++ b/support/arcade/mra_loader.h
+@@ -80,6 +80,7 @@ void arcade_pre_parse(const char *xml);
+ bool arcade_is_vertical();
+ int arcade_get_direction();
+ 
++bool arcade_has_nvm();
+ void arcade_nvm_save();
+ 
+ mgl_struct* mgl_parse(const char *xml);
 diff --git a/user_io.cpp b/user_io.cpp
 index 59a79a2..cd3584d 100644
 --- a/user_io.cpp

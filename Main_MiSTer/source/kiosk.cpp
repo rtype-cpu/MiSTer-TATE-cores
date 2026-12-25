@@ -24,6 +24,8 @@ static unsigned long hold_show = 0;
 static unsigned long hold_exit = 0;
 static bool bar_visible = false;
 static bool scores_saved = false;
+static char next_core[1024] = {};        // what to load once the scores of this game are saved
+static unsigned long save_end = 0;
 
 bool kiosk_locked()
 {
@@ -205,12 +207,52 @@ void kiosk_status_to_save(char *status, int size)
 	if (size == KIOSK_STATUS_SIZE) kiosk_flip_unset(status);
 }
 
+static void load_core(const char *path)
+{
+	if (isXmlName(path)) xml_load(path);
+	else fpga_load_rbf(path);
+}
+
+// With the OSD open, as while Start is held: only then do cores hand out their scores.
+void kiosk_load_core(const char *path)
+{
+	if (!kiosk_locked() || !kiosk_input_used() || !is_arcade() || !arcade_has_nvm())
+	{
+		load_core(path);
+		return;
+	}
+	snprintf(next_core, sizeof(next_core), "%s", path);
+	save_end = GetTimer(HOLD_EXIT_MS - HOLD_SHOW_MS);
+	OsdSetSize(8);
+	OsdSetTitle("Next game");
+	OsdEnable(0);
+	for (int i = 0; i < OsdGetSize(); i++) OsdWrite(i);
+	OsdWrite(3, "        SAVING SCORES");
+}
+
+static void save_then_load()
+{
+	bool ready = spi_uio_cmd(UIO_CHK_UPLOAD);
+	if (ready) arcade_nvm_save();
+	else if (!CheckTimer(save_end)) return;
+	OsdDisable();
+	char path[sizeof(next_core)];
+	strcpy(path, next_core);
+	next_core[0] = 0;
+	load_core(path);
+}
+
 void kiosk_poll()
 {
 	static int last_cells = -1;
 	note_direct_video();
 	kiosk_input_poll();
 	check_still_turned();
+	if (next_core[0])
+	{
+		save_then_load();
+		return;
+	}
 	if (is_menu() || (user_io_osd_is_visible() && !bar_visible)) hold_dev = -1;
 	if (hold_dev < 0)
 	{

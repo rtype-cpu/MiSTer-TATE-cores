@@ -14,13 +14,14 @@ General Public License, version 3, like the original (`source/LICENSE`).
 
 | File | Change |
 |---|---|
-| `kiosk.cpp`, `kiosk.h` | new: the menu lock, the bar while Start is held, the `kiosk_fb` command, games left unrotated on an HDMI screen, a note of whether direct video is used |
+| `kiosk.cpp`, `kiosk.h` | new: the menu lock, the bar while Start is held, the `kiosk_fb` command, games left unrotated on an HDMI screen, a note of whether direct video is used, the scores of a game somebody played saved before `load_core` starts another |
 | `kiosk_turned.cpp`, `kiosk_turned.h` | new: which value of a core's rotation option leaves the picture unrotated |
 | `kiosk_flip.cpp`, `kiosk_flip.h` | new: the core options that turn a game's picture, named in the MRA by `<kiosk_flip>` |
 | `kiosk_input.cpp`, `kiosk_input.h` | new: when the controls were last used in a game, for the attract mode of TATE Arcade; a game kept silent until then |
 | `menu.cpp` | the menu stays closed while the lock is on; MiSTer's messages stay off the game list |
 | `user_io.cpp` | after a core's settings are loaded, the rotation option is set for such a game, and the options an MRA names in `<kiosk_flip>`; saved settings keep the user's values |
-| `input.cpp` | the menu button does nothing while the lock is on; Start is watched; `kiosk_fb` in `/dev/MiSTer_cmd`; every use of the controls is passed to `kiosk_input.cpp` |
+| `input.cpp` | the menu button does nothing while the lock is on; Start is watched; `kiosk_fb` in `/dev/MiSTer_cmd`; every use of the controls is passed to `kiosk_input.cpp`; `load_core` goes through `kiosk.cpp` |
+| `support/arcade/mra_loader.cpp`, `support/arcade/mra_loader.h` | tells whether a game has a save file |
 | `audio.cpp` | no sound while a game is kept silent; the volume the user set stays as it is |
 
 The lock is off while the file `/tmp/kiosk_unlock` exists. The rotation option is only touched for the game named in
@@ -38,10 +39,11 @@ With the Arm GNU toolchain 10.2-2020.11 (`arm-none-linux-gnueabihf`) in the PATH
 
 The result is `bin/MiSTer`; the release holds it as `vertical_menus/tate_arcade/MiSTer_kiosk`. The build puts its date and
 time into the program, so the checksum differs from build to build. To get the released file itself, set both to the ones of
-its build: `VDATE` comes from the `date` command (`261223`), and the compiler takes its time from
-`SOURCE_DATE_EPOCH=1798037273` (2026-12-23 14:47:53 UTC). The released file's sha256:
+its build: `VDATE` comes from the `date` command (`261225`), and the compiler takes its time from
+`SOURCE_DATE_EPOCH=1798209790` (2026-12-25 14:43:10 UTC). The released file's sha256:
 
-    b41df292d7e69f555f45dee6ffb611b714dd7bcf9f98e8f47532265eaf14df51
+    b15f5fa99d05eeb0e3f98bc6a7e32ca0fd2607fc17f92ebba35e9884be8d2e8a
 
-It is part of TATE Arcade from MiSTer-TATE 1.7.0 on. The program of 1.4.0 to 1.6.0 has the source of commit
+It is part of TATE Arcade from MiSTer-TATE 1.8.0 on. The program of 1.7.0 has the source of commit
+[7955363](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/7955363/Main_MiSTer), the one of 1.4.0 to 1.6.0 that of commit
 [1015b2d](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/1015b2d/Main_MiSTer).

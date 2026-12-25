@@ -80,6 +80,7 @@ void arcade_pre_parse(const char *xml);
 bool arcade_is_vertical();
 int arcade_get_direction();
 
+bool arcade_has_nvm();
 void arcade_nvm_save();
 
 mgl_struct* mgl_parse(const char *xml);

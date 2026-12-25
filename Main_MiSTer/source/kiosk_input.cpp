@@ -161,6 +161,8 @@ bool kiosk_silent()
 	return silent;
 }
 
+bool kiosk_input_used() { return last_event != 0; }
+
 void kiosk_input_poll()
 {
 	int64_t now = now_ms();

@@ -17,5 +17,7 @@ void kiosk_input_event(int dev, const struct input_event &ev);
 void kiosk_input_mouse(int dev, const uint8_t *data);
 void kiosk_input_poll();
 bool kiosk_silent();
+// Somebody has used the controls since this game started.
+bool kiosk_input_used();
 
 #endif
