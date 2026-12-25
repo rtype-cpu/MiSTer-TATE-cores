@@ -1,0 +1,172 @@
+--- a/rtl/boards/monacogp/monacogp_board.sv
++++ b/rtl/boards/monacogp/monacogp_board.sv
+@@ -1,3 +1,4 @@
++// Modified 2026-12-25 for MiSTer-TATE (RT-Sega82-MonacoGP_20261225): Monaco GP: grey road, green belts, yellow lines, yellow land and the shrub and house strips, after the circuit drawings
+ //============================================================================
+ //  monacogp_board.sv - Sega Monaco GP (TTL logic boards, no CPU)
+ //  Copyright (C) 2026 Rodimus
+@@ -16,6 +17,7 @@
+ //  score clock proportional to speed, doubled in tunnels and slip zones; steering; crash -> explosion sequencer.
+ //  Sheet B: road scroll counter MH (speed code from PR-38 loaded once per frame), road edge counters M1V / M2V (weave
+ //  between fixed bands), text PR-133.  Sheet D: ROAD flip-flop, side lines, road objects PR-134 / 135 / 136 / 137.
++//  The road has a green belt (PR-137) and a yellow line on each side; M-ROAD is the part between the lines.
+ //  Sheet G: my car (PR-127 normal, PR-129 / 130 spin), explosion PR-126, headlight PR-125, pool splash PR-131.
+ //  Sheet H: Vs dividers, three other-car slots (PR-132), spawn table PR-39.  Sheet M: cars-left counter, spare cars
+ //  PR-139.  Sheet C: the 74LS147 priority mixer, two brightness levels.
+@@ -435,7 +437,9 @@
+ wire        sel_v = ~(vs2 & vs4 & move_x & run) & ini_reset_n;  // 1 = edges locked (preload 8)
+ wire  [3:0] p1 = sel_v ? 4'd8 : {~dir1, dir1, dir1, 1'b1};
+ wire  [3:0] p2 = sel_v ? 4'd8 : {~dir2, dir2, dir2, 1'b1};
+-logic       road_ff = 1'b0, sel12 = 1'b0;
++logic       road_ff = 1'b0, mroad_ff = 1'b0;
++wire        r1_side = m1v == 8'h1B && !v8;                      // R1-SIDE, L1-SIDE: the yellow lines (Y-LINE)
++wire        l1_side = m2v == 8'hEC && !v8;
+ logic [7:0] r1_v = 8'h40, l1_v = 8'hB0;                         // lines of R1-SIDE (M1V = 27), L1-SIDE (M2V = 236)
+ 
+ always_ff @(posedge clk)
+@@ -452,12 +456,14 @@
+         // ROAD FF (IC74): clocked at the end of the M1V load line, cleared by the M2V load line
+         if (m1l)      road_ff <= ~v8;
+         else if (m2l) road_ff <= 1'b0;
+-        if (v8)       sel12 <= 1'b0;
+-        else if (m1l) sel12 <= 1'b1;
+-        if (!v8 && m1v == 8'h1B) r1_v <= V;
+-        if (!v8 && m2v == 8'hEC) l1_v <= V;
+-    end
+-wire road = road_ff & ~m2l;
++        // M-ROAD FF (IC88): the same between the lines R1-SIDE and L1-SIDE
++        if (l1_side)      mroad_ff <= 1'b0;
++        else if (r1_side) mroad_ff <= 1'b1;
++        if (r1_side) r1_v <= V;
++        if (l1_side) l1_v <= V;
++    end
++wire road   = road_ff & ~m2l;
++wire m_road = mroad_ff & ~l1_side;
+ 
+ /////////////////////////////  sheet D: road objects  /////////////////////////////
+ 
+@@ -466,17 +472,22 @@
+ assign zone_pool   = credit && s100 == 4'd4;
+ assign zone_tunnel = credit && s100 == 4'd7;
+ 
+-wire [7:0] mv  = sel12 ? m2v : m1v;
+-wire       mvl = sel12 ? m2l : m1l;
++wire       sel_m2 = V[7] | m_road;                              // IC104: M2V from the left line or V 0x80 on
++wire [7:0] mv  = sel_m2 ? m2v : m1v;
++wire       mvl = sel_m2 ? m2l : m1l;
+ wire       side_line = mvl & ~MH[4];
+ wire [3:0] col = MH[8:5];
+-wire       offroad = ~road & ~mvl;
+-wire       band = sel12 ? (m2v >= 8'h08 && m2v < 8'h28) : (m1v >= 8'hE0);
+-wire       house_win = offroad & band & ~zone_tunnel & (col == 4'd7 || col == 4'd13);
+-wire       shrub_win = offroad & band & ~zone_tunnel & (col == 4'd5 || col == 4'd6);
++wire       offroad = ~road;
++wire       belt  = road & ~m_road & ~zone_tunnel;
++wire       yline = r1_side | l1_side;
++wire       house_col = col[2:0] == 3'd0;                       // 74LS42 IC96 on MH5-MH7
++wire       shrub_col = ~col[3] & (col[2:0] == 3'd5 || col[2:0] == 3'd6);
++wire       tree_col  =  col[3] & (col[2:0] == 3'd2 || col[2:0] == 3'd4);
++wire       house_win = offroad & ~zone_tunnel & house_col;
++wire       shrub_win = offroad & ~zone_tunnel & shrub_col;
+ wire       tree_win  = offroad & ~zone_tunnel & ~house_win & ~shrub_win;
+ wire       wall_win  = offroad & zone_tunnel;
+-wire       robj_win  = road & (mv[7:5] == (col[0] ? 3'd4 : 3'd6)) & (col == 4'd4 || col == 4'd7 || col == 4'd10 || col == 4'd13);
++wire       robj_win  = m_road & (mv[7:5] == (col[0] ? 3'd4 : 3'd6)) & (col == 4'd4 || col == 4'd7 || col == 4'd10 || col == 4'd13);
+ wire       pool_win  = robj_win & zone_pool;
+ wire       slip_win  = robj_win & zone_slip;
+ 
+@@ -550,7 +561,7 @@
+     rom_a[B_125] = {7'd0, 2'b01, cv[6:0]};
+     rom_a[B_132] = {7'd0, 1'b0, oc_cx[3:1], vs8, oc_row};
+     rom_a[B_133] = {7'd0, coin_in_n, h8, H[3], V[6:1]};
+-    rom_a[B_134] = {7'd0, (col == 4'd2 || col == 4'd4) ? 1'b0 : 1'b1, MH[4:2], mv[4:0]};
++    rom_a[B_134] = {7'd0, ~tree_col, MH[4:2], mv[4:0]};
+     rom_a[B_135] = {7'd0, 1'b0, MH[4:2], mv[4:0]};
+     rom_a[B_136] = {7'd0, MH[4:1], mv[4:0]};
+     rom_a[B_137] = {7'd0, ~wall_win, MH[4:2], mv[4:0]};
+@@ -571,13 +582,13 @@
+     end
+ 
+ // the pixel's geometry, registered with the PROM samples
+-logic       g_car, g_explo, g_light_on, g_house, g_shrub, g_tree, g_wall, g_pool, g_slip, g_road, g_side, g_off;
++logic       g_car, g_explo, g_light_on, g_house, g_shrub, g_tree, g_wall, g_pool, g_slip, g_road, g_side, g_belt, g_bpat, g_yline;
+ logic [6:0] g_cv;
+ logic [7:0] g_ch;
+ logic [1:0] g_mh, g_oc_i;
+ logic       g_mh0, g_oc, g_oc_px;
+ logic [2:0] g_h;
+-logic       g_txt1, g_txt2, g_txt3, g_blank, g_v4, g_dither;
++logic       g_txt1, g_txt2, g_txt3, g_blank, g_v4;
+ logic       g_dum;
+ logic [3:0] g_dum_x;
+ logic [8:0] g_sx, g_sy;
+@@ -590,7 +601,8 @@
+         g_cv    <= cv; g_ch <= ch;
+         g_light_on <= cv_on && ch_on && !ch[7] && !acci;
+         g_house <= house_win; g_shrub <= shrub_win; g_tree <= tree_win; g_wall <= wall_win;
+-        g_pool  <= pool_win;  g_slip  <= slip_win;  g_road <= road; g_side <= side_line; g_off <= offroad;
++        g_pool  <= pool_win;  g_slip  <= slip_win;  g_road <= road; g_side <= side_line;
++        g_belt  <= belt;      g_bpat  <= belt & ~yline & ~house_col; g_yline <= yline;
+         g_mh    <= MH[1:0];   g_mh0   <= MH[0];
+         g_oc    <= oc_sel != 4'd0; g_oc_i <= oc_i; g_oc_px <= oc_cx[0];
+         g_h     <= H[2:0];
+@@ -599,7 +611,6 @@
+         g_txt3  <= ~H[5] & h8 & ~game;
+         g_blank <= blank;
+         g_v4    <= V[4];
+-        g_dither <= H[0] ^ V[0];
+         g_dum   <= dum_on; g_dum_x <= dum_y[3:0];
+         g_sx    <= 9'd239 - ({1'b0, V} - 9'h010);
+         g_sy    <= hc;
+@@ -646,12 +657,12 @@
+ wire s1 = q_135[{1'b0, g_mh}], s2 = q_135[{1'b1, g_mh}];
+ wire [2:0] hcode = g_mh0 ? {q_136[5], q_136[3], q_136[1]} : {q_136[4], q_136[2], q_136[0]};
+ wire w1 = q_137[{1'b0, g_mh}], w2 = q_137[{1'b1, g_mh}];
+-wire house_st = g_house && hcode != 3'd0;
++wire house_st = g_house;
+ wire house_r  = g_house && hcode == 3'd1;
+ wire house_wa = g_house && hcode == 3'd2;
+ wire house_si = g_house && hcode == 3'd3;
+ wire house_w  = g_house && hcode == 3'd4;
+-wire tg_g     = (g_tree && !t2) || (g_shrub && !s1) || (g_house && hcode == 3'd0) || (g_off && !g_tree && !g_shrub && !g_house && !g_wall);
++wire tg_g     = (g_tree && t2) || (g_shrub && s1) || (g_bpat && w1);
+ wire tg_bu    = (g_tree && t1) || (g_shrub && s2);
+ wire grass_bu = g_shrub && s2;
+ wire grass_area = g_shrub;
+@@ -667,21 +678,21 @@
+ wire n21      = tg_g | house_st | grass_area;
+ wire c_red    = ((house_r | wall_r) & ~cararea) | player_body | ex_gameover | dum_r | explo_r;
+ wire c_cyan   = area5 | coin_start | c_cyan_o;
+-wire anything = tg_bu | n21 | veh | c_red | c_cyan;
++wire anything = tg_bu | n21 | veh | c_red | c_cyan | g_belt | g_yline;
+ wire white_road = ~anything & (g_road | light);
+ wire bare     = ~g_road & ~n21 & ~tg_bu;
+-wire dither_road = g_dither & ~veh & g_road;
++wire half_road = ~veh & g_road;                                 // gated with the 7 MHz clock: half of every pixel
+ wire m1 = extend ? 1'b0       : tg_g;
+ wire m2 = extend ? tg_g       : white_road;
+-wire m3 = extend ? dither_road : grass_bu;
++wire m3 = extend ? half_road   : grass_bu;
+ wire m4 = extend ? tg_bu      : bare;
+ wire c_blue   = area1 | m3 | (extend & ~g_road);
+ wire c_mag    = area2 | house_wa;
+ wire c_green  = area3 | m1;
+-wire c_yellow = area4 | m4 | explo_y;
++wire c_yellow = area4 | m4 | explo_y | g_yline;
+ wire c_white  = m2 | player_tire | oc_tire | house_w | dum_w | g_side;
+ wire c_black  = (~light & zone_tunnel & ~cararea) | player_bl | (dum_area & ~dum_r & ~dum_w);
+-wire bright   = white_road & ~extend;
++wire dim      = white_road & ~extend;                           // IC1 pulls R, G and B down (470 ohm against 470 ohm)
+ 
+ logic [2:0] rbg;                                                // {G, B, R}
+ always_comb begin
+@@ -695,7 +706,8 @@
+     else if (c_blue)   rbg = 3'b010;
+     else               rbg = 3'b000;
+ end
+-wire [7:0] lvl = bright ? 8'hFF : 8'hA0;
++wire half = extend & half_road & rbg == 3'b010 & ~area1;
++wire [7:0] lvl = dim ? 8'h8A : half ? 8'h80 : 8'hFF;
+ 
+ /////////////////////////////  score board overlay (LED matrix, 8 rows x 4 digits)  /////////////////////////////
+ 
