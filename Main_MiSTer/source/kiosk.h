@@ -3,6 +3,8 @@
 
 #define KIOSK_UNLOCK_FILE "/tmp/kiosk_unlock"
 #define KIOSK_TURNED_FILE "/tmp/kiosk_turned_game"
+// Holds "1" while the picture goes out as direct video, "0" otherwise. With direct_video=2 only this program knows.
+#define KIOSK_DIRECT_FILE "/tmp/kiosk_direct_video"
 
 bool kiosk_locked();
 // True while the game list is up: it reports problems itself, so MiSTer's own messages stay off it.

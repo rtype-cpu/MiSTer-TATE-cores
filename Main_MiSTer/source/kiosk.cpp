@@ -74,9 +74,21 @@ void kiosk_close_osd()
 	OsdDisable();
 }
 
+static void note_direct_video()
+{
+	static int noted = -1;
+	int direct = video_is_direct();
+	if (direct == noted) return;
+	FILE *f = fopen(KIOSK_DIRECT_FILE ".new", "w");
+	if (!f) return;
+	bool written = fprintf(f, "%d\n", direct) > 0;
+	if (!fclose(f) && written && !rename(KIOSK_DIRECT_FILE ".new", KIOSK_DIRECT_FILE)) noted = direct;
+}
+
 // "kiosk_fb 1" / "kiosk_fb 0" in /dev/MiSTer_cmd: show or hide the Linux framebuffer in the menu core.
 void kiosk_fb(bool enable)
 {
+	note_direct_video();
 	if (is_menu()) video_fb_enable(enable);
 }
 
@@ -161,7 +173,7 @@ static void unturn(int (*choose)(const char *, int))
 void kiosk_keep_unturned(const char *mra)
 {
 	unturned_count = 0;
-	turned_game = is_turned_game(mra);
+	turned_game = !video_is_direct() && is_turned_game(mra);
 	if (turned_game) unturn(kiosk_unturned_value);
 }
 
@@ -196,6 +208,7 @@ void kiosk_status_to_save(char *status, int size)
 void kiosk_poll()
 {
 	static int last_cells = -1;
+	note_direct_video();
 	kiosk_input_poll();
 	check_still_turned();
 	if (is_menu() || (user_io_osd_is_visible() && !bar_visible)) hold_dev = -1;

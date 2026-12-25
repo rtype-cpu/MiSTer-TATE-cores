@@ -14,7 +14,7 @@ General Public License, version 3, like the original (`source/LICENSE`).
 
 | File | Change |
 |---|---|
-| `kiosk.cpp`, `kiosk.h` | new: the menu lock, the bar while Start is held, the `kiosk_fb` command, games left unrotated on an HDMI screen |
+| `kiosk.cpp`, `kiosk.h` | new: the menu lock, the bar while Start is held, the `kiosk_fb` command, games left unrotated on an HDMI screen, a note of whether direct video is used |
 | `kiosk_turned.cpp`, `kiosk_turned.h` | new: which value of a core's rotation option leaves the picture unrotated |
 | `kiosk_flip.cpp`, `kiosk_flip.h` | new: the core options that turn a game's picture, named in the MRA by `<kiosk_flip>` |
 | `kiosk_input.cpp`, `kiosk_input.h` | new: when the controls were last used in a game, for the attract mode of TATE Arcade; a game kept silent until then |
@@ -24,7 +24,9 @@ General Public License, version 3, like the original (`source/LICENSE`).
 | `audio.cpp` | no sound while a game is kept silent; the volume the user set stays as it is |
 
 The lock is off while the file `/tmp/kiosk_unlock` exists. The rotation option is only touched for the game named in
-`/tmp/kiosk_turned_game`, which TATE Arcade writes when it runs on an HDMI screen turned on its side. The time the
+`/tmp/kiosk_turned_game`, which TATE Arcade writes when it runs on an HDMI screen turned on its side, and only when the
+picture isn't sent as direct video at that moment. `/tmp/kiosk_direct_video` holds `1` while it is and `0` while it isn't:
+with `direct_video=2` TATE Arcade draws its list by it. The time the
 controls were last used in a game goes to `/tmp/kiosk_input`, and a game is silent while `/tmp/kiosk_silent` exists.
 Every other file is as in the original.
 
