@@ -28,11 +28,13 @@ static void set_bits(char *status, int lo, int hi, uint32_t value)
 
 bool kiosk_flip_set(const char *mra, char *status)
 {
-	char start[4096] = {};
+	// The setup script puts the tag right after the opening tag. The longest text before that is about 4 KB so far.
+	static char start[0x10000];
 	flip_count = 0;
 	FILE *f = fopen(mra, "r");
 	if (!f) return false;
 	size_t size = fread(start, 1, sizeof(start) - 1, f);
+	start[size] = 0;
 	fclose(f);
 
 	const char *p = size ? strstr(start, TAG) : NULL;

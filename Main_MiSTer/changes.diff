@@ -434,10 +434,10 @@ index 0000000..2db5911
 +#endif
 diff --git a/kiosk_flip.cpp b/kiosk_flip.cpp
 new file mode 100644
-index 0000000..e74dd40
+index 0000000..e85cea9
 --- /dev/null
 +++ b/kiosk_flip.cpp
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,65 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <stdint.h>
@@ -468,11 +468,13 @@ index 0000000..e74dd40
 +
 +bool kiosk_flip_set(const char *mra, char *status)
 +{
-+	char start[4096] = {};
++	// The setup script puts the tag right after the opening tag. The longest text before that is about 4 KB so far.
++	static char start[0x10000];
 +	flip_count = 0;
 +	FILE *f = fopen(mra, "r");
 +	if (!f) return false;
 +	size_t size = fread(start, 1, sizeof(start) - 1, f);
++	start[size] = 0;
 +	fclose(f);
 +
 +	const char *p = size ? strstr(start, TAG) : NULL;

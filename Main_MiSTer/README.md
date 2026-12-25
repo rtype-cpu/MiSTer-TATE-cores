@@ -40,9 +40,9 @@ With the Arm GNU toolchain 10.2-2020.11 (`arm-none-linux-gnueabihf`) in the PATH
 The result is `bin/MiSTer`; the release holds it as `vertical_menus/tate_arcade/MiSTer_kiosk`. The build puts its date and
 time into the program, so the checksum differs from build to build. To get the released file itself, set both to the ones of
 its build: `VDATE` comes from the `date` command (`261225`), and the compiler takes its time from
-`SOURCE_DATE_EPOCH=1798209790` (2026-12-25 14:43:10 UTC). The released file's sha256:
+`SOURCE_DATE_EPOCH=1798210912` (2026-12-25 15:01:52 UTC). The released file's sha256:
 
-    b15f5fa99d05eeb0e3f98bc6a7e32ca0fd2607fc17f92ebba35e9884be8d2e8a
+    b276d231835a2d732e7a5b63f6013853c97dfcd14887f47f0b3c51d7afc6121b
 
 It is part of TATE Arcade from MiSTer-TATE 1.8.0 on. The program of 1.7.0 has the source of commit
 [7955363](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/7955363/Main_MiSTer), the one of 1.4.0 to 1.6.0 that of commit
