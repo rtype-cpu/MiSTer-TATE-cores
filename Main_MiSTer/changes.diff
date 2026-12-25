@@ -1,16 +1,37 @@
+diff --git a/audio.cpp b/audio.cpp
+index ad70709..01c7053 100644
+--- a/audio.cpp
++++ b/audio.cpp
+@@ -17,6 +17,7 @@
+ #include "file_io.h"
+ #include "menu.h"
+ #include "audio.h"
++#include "kiosk_input.h"
+ 
+ static uint8_t vol_att = 0;
+ static uint8_t corevol_att = 0;
+@@ -133,6 +134,7 @@ void send_volume()
+ 		if (!(vol_att & 0x10) && vol_att + corevol_att > 7) vol_att = 7 - corevol_att;
+ 		vol = vol_att + corevol_att;
+ 	}
++	if (kiosk_silent()) vol |= 0x10;
+ 	spi_uio_cmd8(UIO_AUDVOL, vol);
+ }
+ 
 diff --git a/input.cpp b/input.cpp
-index 0965a6a..6ca7443 100644
+index 0965a6a..0198547 100644
 --- a/input.cpp
 +++ b/input.cpp
-@@ -23,6 +23,7 @@
+@@ -23,6 +23,8 @@
  #include "autofire.h"
  #include "user_io.h"
  #include "menu.h"
 +#include "kiosk.h"
++#include "kiosk_input.h"
  #include "hardware.h"
  #include "cfg.h"
  #include "fpga_io.h"
-@@ -2014,6 +2015,7 @@ uint32_t build_autofire_mask(int player)
+@@ -2014,6 +2016,7 @@ uint32_t build_autofire_mask(int player)
  
  static void joy_digital(int jnum, uint32_t mask, uint32_t code, char press, int bnum, int dont_save = 0)
  {
@@ -18,7 +39,7 @@ index 0965a6a..6ca7443 100644
  	int num = jnum - 1;
  	if (num < NUMPLAYERS)
  	{
-@@ -3050,6 +3052,7 @@ static void input_cb(struct input_event *ev, struct input_absinfo *absinfo, int
+@@ -3050,6 +3053,7 @@ static void input_cb(struct input_event *ev, struct input_absinfo *absinfo, int
  		input[dev].has_mmap++;
  	}
  
@@ -26,7 +47,54 @@ index 0965a6a..6ca7443 100644
  	if (!input[dev].has_map)
  	{
  		if (input[dev].quirk == QUIRK_PDSP || input[dev].quirk == QUIRK_MSSP)
-@@ -6276,6 +6279,7 @@ int input_test(int getchar)
+@@ -5081,6 +5085,22 @@ static void ffb_poll()
+ 	}
+ }
+ 
++// For kiosk_input_open: a bit for each axis whose value also changes with nobody at the controls.
++static uint32_t axes_that_move_alone(int i)
++{
++	switch (input[i].quirk)
++	{
++	case QUIRK_DS4TOUCH:
++	case QUIRK_TOUCHGUN:
++	case QUIRK_LIGHTGUN_CRT:
++	case QUIRK_LIGHTGUN:
++	case QUIRK_LIGHTGUN_MOUSE:
++		return ~0;
++	}
++	// aliexpress USB encoder floods messages
++	return (input[i].vid == 0x0079 && input[i].pid == 0x0006) ? 1 << ABS_Z : 0;
++}
++
+ int input_test(int getchar)
+ {
+ 	PROFILE_FUNCTION();
+@@ -5604,6 +5624,7 @@ int input_test(int getchar)
+ 				printf("opened %d(%2d): %s (%04x:%04x:%08x) %d \"%s\" \"%s\"\n", i, input[i].bind, input[i].devname, input[i].vid, input[i].pid, input[i].unique_hash, input[i].quirk, input[i].id, input[i].name);
+ 				restore_player(i);
+ 				setup_deadzone(&ev, i);
++				kiosk_input_open(i, input[i].mouse ? -1 : pool[i].fd, axes_that_move_alone(i));
+ 			}
+ 			unflag_players();
+ 		}
+@@ -5739,6 +5760,7 @@ int input_test(int getchar)
+ 									wiimote_input_process(i, dev, ev, input_cb);
+ 									continue;
+ 								}
++								kiosk_input_event(i, ev);
+ 
+ 								if (input[i].quirk == QUIRK_DS4TOUCH && ev.type == EV_KEY)
+ 								{
+@@ -6185,6 +6207,7 @@ int input_test(int getchar)
+ 						uint8_t data[4] = {};
+ 						if (read(pool[i].fd, data, sizeof(data)))
+ 						{
++							kiosk_input_mouse(i, data);
+ 							int edev = i;
+ 							int dev = i;
+ 							if (input[i].bind >= 0) edev = input[i].bind; // mouse to event
+@@ -6276,6 +6299,7 @@ int input_test(int getchar)
  					cmd[len] = 0;
  					printf("MiSTer_cmd: %s\n", cmd);
  					if (!strncmp(cmd, "fb_cmd", 6)) video_cmd(cmd);
@@ -36,10 +104,10 @@ index 0965a6a..6ca7443 100644
  					{
 diff --git a/kiosk.cpp b/kiosk.cpp
 new file mode 100644
-index 0000000..30a92ee
+index 0000000..582212d
 --- /dev/null
 +++ b/kiosk.cpp
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,230 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <unistd.h>
@@ -54,6 +122,7 @@ index 0000000..30a92ee
 +#include "joymapping.h"
 +#include "kiosk.h"
 +#include "kiosk_turned.h"
++#include "kiosk_input.h"
 +
 +#define HOLD_SHOW_MS  2000
 +#define HOLD_EXIT_MS  5000
@@ -235,6 +304,7 @@ index 0000000..30a92ee
 +void kiosk_poll()
 +{
 +	static int last_cells = -1;
++	kiosk_input_poll();
 +	check_still_turned();
 +	if (is_menu() || (user_io_osd_is_visible() && !bar_visible)) hold_dev = -1;
 +	if (hold_dev < 0)
@@ -292,6 +362,210 @@ index 0000000..853503f
 +void kiosk_keep_unturned(const char *mra);
 +// The status bits as the user saved them, without that change.
 +void kiosk_status_to_save(char *status, int size);
++
++#endif
+diff --git a/kiosk_input.cpp b/kiosk_input.cpp
+new file mode 100644
+index 0000000..bdd84ab
+--- /dev/null
++++ b/kiosk_input.cpp
+@@ -0,0 +1,171 @@
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <fcntl.h>
++#include <time.h>
++#include <sys/ioctl.h>
++#include "joymapping.h"
++#include "user_io.h"
++#include "audio.h"
++#include "kiosk_input.h"
++
++#define AXES           24        // up to the last hat
++#define MOVED          4         // an axis counts when it moves by a quarter of its range: more than drift and noise
++#define TURNED         8         // steps in one direction that count for a spinner, a trackball or a mouse
++#define TURN_MS        1000      // within this time
++#define HOLD_MS        600000    // something held down counts this long, so that a stuck button doesn't count for ever
++#define WRITE_MS       500
++#define SILENT_MS      500
++
++struct axis_t { int low, high, last; bool pushed; };
++struct device_t
++{
++	axis_t axis[AXES];
++	uint8_t keys[KEY_CNT / 8];
++	uint8_t mouse_buttons;
++	int turned[REL_CNT];
++	int64_t turn_end;
++};
++
++static device_t devices[NUMDEV];
++static int64_t last_use = 0;       // the time for the file
++static int64_t last_event = 0;     // without the time that something is only held
++static int64_t written = 0;
++static int64_t write_next = 0;
++static int64_t silent_next = 0;
++static bool silent = false;
++
++static int64_t now_ms()
++{
++	struct timespec t;
++	clock_gettime(CLOCK_MONOTONIC, &t);
++	return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
++}
++
++// Axes that a stick or a hat brings back to the middle by itself.
++static bool is_centered(int code)
++{
++	return code == ABS_X || code == ABS_Y || code == ABS_RX || code == ABS_RY || code >= ABS_HAT0X;
++}
++
++static void write_time(int64_t now)
++{
++	if (now < write_next || (write_next && last_use == written)) return;
++	write_next = now + WRITE_MS;
++	int fd = open(KIOSK_INPUT_FILE, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
++	if (fd < 0) return;
++	char line[24];
++	int len = snprintf(line, sizeof(line), "%015lld\n", (long long)last_use);
++	// Always the same length and never emptied first: a reader sees the old time or the new one.
++	if (!last_use || pwrite(fd, line, len, 0) == len) written = last_use;
++	close(fd);
++}
++
++static void used()
++{
++	if (is_menu()) return;
++	last_use = last_event = now_ms();
++	write_time(last_use);
++	if (silent || kiosk_silent())
++	{
++		unlink(KIOSK_SILENT_FILE);
++		silent = false;
++		send_volume();
++	}
++}
++
++static bool is_held()
++{
++	static const uint8_t none[sizeof(devices[0].keys)] = {};
++	for (const auto &device : devices)
++	{
++		if (device.mouse_buttons || memcmp(device.keys, none, sizeof(none))) return true;
++		for (const auto &axis : device.axis) if (axis.pushed) return true;
++	}
++	return false;
++}
++
++void kiosk_input_open(int dev, int fd, uint32_t skip_axes)
++{
++	device_t &device = devices[dev];
++	device = {};
++	if (fd < 0) return;
++	for (int code = 0; code < AXES; code++)
++	{
++		struct input_absinfo info = {};
++		if ((skip_axes >> code & 1) || ioctl(fd, EVIOCGABS(code), &info) < 0) continue;
++		device.axis[code] = { info.minimum, info.maximum, info.value, false };
++	}
++}
++
++static void moved(int code, axis_t &axis, int value)
++{
++	int64_t range = (int64_t)axis.high - axis.low;
++	if (range <= 0 || llabs((int64_t)value - axis.last) * MOVED < range) return;
++	axis.last = value;
++	axis.pushed = is_centered(code) && llabs(2 * ((int64_t)value - axis.low) - range) * MOVED > 2 * range;
++	used();
++}
++
++static void turned(device_t &device, int code, int steps)
++{
++	int64_t now = now_ms();
++	if (now >= device.turn_end)
++	{
++		memset(device.turned, 0, sizeof(device.turned));
++		device.turn_end = now + TURN_MS;
++	}
++	device.turned[code] += steps;
++	if (abs(device.turned[code]) < TURNED) return;
++	device.turn_end = 0;
++	used();
++}
++
++void kiosk_input_event(int dev, const struct input_event &ev)
++{
++	device_t &device = devices[dev];
++	if (ev.type == EV_KEY && ev.code < KEY_CNT && ev.value != 2)       // 2: a keyboard repeats a key
++	{
++		uint8_t bit = 1 << (ev.code % 8);
++		if (ev.value) device.keys[ev.code / 8] |= bit;
++		else device.keys[ev.code / 8] &= ~bit;
++		used();
++	}
++	else if (ev.type == EV_ABS && ev.code < AXES) moved(ev.code, device.axis[ev.code], ev.value);
++	else if (ev.type == EV_REL && ev.code < REL_CNT) turned(device, ev.code, ev.value);
++}
++
++void kiosk_input_mouse(int dev, const uint8_t *data)
++{
++	device_t &device = devices[dev];
++	uint8_t buttons = data[0] & 7;
++	if (buttons != device.mouse_buttons)
++	{
++		device.mouse_buttons = buttons;
++		used();
++	}
++	turned(device, REL_X, ((data[0] & 0x10) ? -256 : 0) | data[1]);
++	turned(device, REL_Y, ((data[0] & 0x20) ? -256 : 0) | data[2]);
++	turned(device, REL_WHEEL, (int8_t)data[3]);
++}
++
++bool kiosk_silent()
++{
++	int64_t now = now_ms();
++	if (now >= silent_next)
++	{
++		silent_next = now + SILENT_MS;
++		silent = access(KIOSK_SILENT_FILE, F_OK) == 0;
++	}
++	return silent;
++}
++
++void kiosk_input_poll()
++{
++	int64_t now = now_ms();
++	if (last_event && now - last_event < HOLD_MS && is_held()) last_use = now;
++	write_time(now);
++	bool was = silent;
++	if (kiosk_silent() != was) send_volume();
++}
+diff --git a/kiosk_input.h b/kiosk_input.h
+new file mode 100644
+index 0000000..6a85d09
+--- /dev/null
++++ b/kiosk_input.h
+@@ -0,0 +1,21 @@
++#ifndef KIOSK_INPUT_H
++#define KIOSK_INPUT_H
++
++#include <stdint.h>
++#include <linux/input.h>
++
++// When somebody last used the controls in a game: milliseconds of CLOCK_MONOTONIC. The file is there from the start of the
++// program on, so the game list can tell that this program writes it.
++#define KIOSK_INPUT_FILE  "/tmp/kiosk_input"
++// While this file exists the game is silent. The first use of the controls in a game removes it. The user's volume isn't touched.
++#define KIOSK_SILENT_FILE "/tmp/kiosk_silent"
++
++// skip_axes: a bit for each axis that moves by itself.
++void kiosk_input_open(int dev, int fd, uint32_t skip_axes);
++void kiosk_input_event(int dev, const struct input_event &ev);
++// The four bytes of a mouse or a spinner that works as one.
++void kiosk_input_mouse(int dev, const uint8_t *data);
++void kiosk_input_poll();
++bool kiosk_silent();
 +
 +#endif
 diff --git a/kiosk_turned.cpp b/kiosk_turned.cpp

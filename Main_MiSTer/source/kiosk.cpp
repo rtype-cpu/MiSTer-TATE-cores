@@ -12,6 +12,7 @@
 #include "joymapping.h"
 #include "kiosk.h"
 #include "kiosk_turned.h"
+#include "kiosk_input.h"
 
 #define HOLD_SHOW_MS  2000
 #define HOLD_EXIT_MS  5000
@@ -193,6 +194,7 @@ void kiosk_status_to_save(char *status, int size)
 void kiosk_poll()
 {
 	static int last_cells = -1;
+	kiosk_input_poll();
 	check_still_turned();
 	if (is_menu() || (user_io_osd_is_visible() && !bar_visible)) hold_dev = -1;
 	if (hold_dev < 0)

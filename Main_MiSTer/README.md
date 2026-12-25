@@ -6,7 +6,7 @@
 General Public License, version 3, like the original (`source/LICENSE`).
 
 - Based on Main_MiSTer commit `161b4ef94d3ec1ce48c3ea1af2b44683ab81b256` (2026-12-22)
-- Modified on 2026-12-23 and 2026-12-24
+- Modified on 2026-12-23, 2026-12-24 and 2026-12-25
 - `source/`: the complete source, without the original's `releases` folder of ready-made programs
 - `changes.diff`: the changes against that commit
 
@@ -16,12 +16,16 @@ General Public License, version 3, like the original (`source/LICENSE`).
 |---|---|
 | `kiosk.cpp`, `kiosk.h` | new: the menu lock, the bar while Start is held, the `kiosk_fb` command, games left unrotated on an HDMI screen |
 | `kiosk_turned.cpp`, `kiosk_turned.h` | new: which value of a core's rotation option leaves the picture unrotated |
+| `kiosk_input.cpp`, `kiosk_input.h` | new: when the controls were last used in a game, for the attract mode of TATE Arcade; a game kept silent until then |
 | `menu.cpp` | the menu stays closed while the lock is on; MiSTer's messages stay off the game list |
 | `user_io.cpp` | after a core's settings are loaded, the rotation option is set for such a game; saved settings keep the user's value |
-| `input.cpp` | the menu button does nothing while the lock is on; Start is watched; `kiosk_fb` in `/dev/MiSTer_cmd` |
+| `input.cpp` | the menu button does nothing while the lock is on; Start is watched; `kiosk_fb` in `/dev/MiSTer_cmd`; every use of the controls is passed to `kiosk_input.cpp` |
+| `audio.cpp` | no sound while a game is kept silent; the volume the user set stays as it is |
 
 The lock is off while the file `/tmp/kiosk_unlock` exists. The rotation option is only touched for the game named in
-`/tmp/kiosk_turned_game`, which TATE Arcade writes when it runs on an HDMI screen turned on its side. Every other file is as in the original.
+`/tmp/kiosk_turned_game`, which TATE Arcade writes when it runs on an HDMI screen turned on its side. The time the
+controls were last used in a game goes to `/tmp/kiosk_input`, and a game is silent while `/tmp/kiosk_silent` exists.
+Every other file is as in the original.
 
 ## How to build
 

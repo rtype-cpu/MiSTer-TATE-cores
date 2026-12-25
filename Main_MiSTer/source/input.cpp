@@ -24,6 +24,7 @@
 #include "user_io.h"
 #include "menu.h"
 #include "kiosk.h"
+#include "kiosk_input.h"
 #include "hardware.h"
 #include "cfg.h"
 #include "fpga_io.h"
@@ -5084,6 +5085,22 @@ static void ffb_poll()
 	}
 }
 
+// For kiosk_input_open: a bit for each axis whose value also changes with nobody at the controls.
+static uint32_t axes_that_move_alone(int i)
+{
+	switch (input[i].quirk)
+	{
+	case QUIRK_DS4TOUCH:
+	case QUIRK_TOUCHGUN:
+	case QUIRK_LIGHTGUN_CRT:
+	case QUIRK_LIGHTGUN:
+	case QUIRK_LIGHTGUN_MOUSE:
+		return ~0;
+	}
+	// aliexpress USB encoder floods messages
+	return (input[i].vid == 0x0079 && input[i].pid == 0x0006) ? 1 << ABS_Z : 0;
+}
+
 int input_test(int getchar)
 {
 	PROFILE_FUNCTION();
@@ -5607,6 +5624,7 @@ int input_test(int getchar)
 				printf("opened %d(%2d): %s (%04x:%04x:%08x) %d \"%s\" \"%s\"\n", i, input[i].bind, input[i].devname, input[i].vid, input[i].pid, input[i].unique_hash, input[i].quirk, input[i].id, input[i].name);
 				restore_player(i);
 				setup_deadzone(&ev, i);
+				kiosk_input_open(i, input[i].mouse ? -1 : pool[i].fd, axes_that_move_alone(i));
 			}
 			unflag_players();
 		}
@@ -5742,6 +5760,7 @@ int input_test(int getchar)
 									wiimote_input_process(i, dev, ev, input_cb);
 									continue;
 								}
+								kiosk_input_event(i, ev);
 
 								if (input[i].quirk == QUIRK_DS4TOUCH && ev.type == EV_KEY)
 								{
@@ -6188,6 +6207,7 @@ int input_test(int getchar)
 						uint8_t data[4] = {};
 						if (read(pool[i].fd, data, sizeof(data)))
 						{
+							kiosk_input_mouse(i, data);
 							int edev = i;
 							int dev = i;
 							if (input[i].bind >= 0) edev = input[i].bind; // mouse to event

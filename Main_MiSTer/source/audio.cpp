@@ -17,6 +17,7 @@
 #include "file_io.h"
 #include "menu.h"
 #include "audio.h"
+#include "kiosk_input.h"
 
 static uint8_t vol_att = 0;
 static uint8_t corevol_att = 0;
@@ -133,6 +134,7 @@ void send_volume()
 		if (!(vol_att & 0x10) && vol_att + corevol_att > 7) vol_att = 7 - corevol_att;
 		vol = vol_att + corevol_att;
 	}
+	if (kiosk_silent()) vol |= 0x10;
 	spi_uio_cmd8(UIO_AUDVOL, vol);
 }
 
