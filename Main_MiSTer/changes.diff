@@ -111,11 +111,12 @@ index 0965a6a..a2bd25c 100644
  						char *p = cmd + 10;
 diff --git a/kiosk.cpp b/kiosk.cpp
 new file mode 100644
-index 0000000..48e2bfb
+index 0000000..44923a5
 --- /dev/null
 +++ b/kiosk.cpp
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,302 @@
 +#include <stdio.h>
++#include <stdlib.h>
 +#include <string.h>
 +#include <unistd.h>
 +#include "hardware.h"
@@ -125,6 +126,7 @@ index 0000000..48e2bfb
 +#include "user_io.h"
 +#include "support.h"
 +#include "video.h"
++#include "cfg.h"
 +#include "input.h"
 +#include "joymapping.h"
 +#include "kiosk.h"
@@ -193,21 +195,28 @@ index 0000000..48e2bfb
 +	OsdDisable();
 +}
 +
-+static void note_direct_video()
++static void note(const char *path, int value, int *noted)
 +{
-+	static int noted = -1;
-+	int direct = video_is_direct();
-+	if (direct == noted) return;
-+	FILE *f = fopen(KIOSK_DIRECT_FILE ".new", "w");
++	char temp[64];
++	if (value == *noted) return;
++	snprintf(temp, sizeof(temp), "%s.new", path);
++	FILE *f = fopen(temp, "w");
 +	if (!f) return;
-+	bool written = fprintf(f, "%d\n", direct) > 0;
-+	if (!fclose(f) && written && !rename(KIOSK_DIRECT_FILE ".new", KIOSK_DIRECT_FILE)) noted = direct;
++	bool written = fprintf(f, "%d\n", value) > 0;
++	if (!fclose(f) && written && !rename(temp, path)) *noted = value;
++}
++
++static void note_screens()
++{
++	static int direct = -1, hdmi = -1;
++	note(KIOSK_HDMI_FILE, video_hdmi_answers(), &hdmi);
++	note(KIOSK_DIRECT_FILE, video_is_direct(), &direct);
 +}
 +
 +// "kiosk_fb 1" / "kiosk_fb 0" in /dev/MiSTer_cmd: show or hide the Linux framebuffer in the menu core.
 +void kiosk_fb(bool enable)
 +{
-+	note_direct_video();
++	note_screens();
 +	if (is_menu()) video_fb_enable(enable);
 +}
 +
@@ -235,7 +244,13 @@ index 0000000..48e2bfb
 +	if (!f) return false;
 +	size_t len = fread(path, 1, sizeof(path) - 1, f);
 +	fclose(f);
-+	return len && !strcmp(path, mra);
++	char *rotate = strchr(path, '\n');
++	if (rotate) *rotate++ = 0;
++	if (!len || strcmp(path, mra)) return false;
++	if (!rotate) return true;
++	if (cfg.vga_scaler) return false;	// a CRT gets the turned picture too
++	if (!cfg.osd_rotate) cfg.osd_rotate = atoi(rotate);
++	return true;
 +}
 +
 +// Finds the next option of the core from index i on: its bits in opt, the text the menu shows as result.
@@ -362,7 +377,7 @@ index 0000000..48e2bfb
 +void kiosk_poll()
 +{
 +	static int last_cells = -1;
-+	note_direct_video();
++	note_screens();
 +	kiosk_input_poll();
 +	check_still_turned();
 +	if (next_core[0])
@@ -404,17 +419,20 @@ index 0000000..48e2bfb
 +}
 diff --git a/kiosk.h b/kiosk.h
 new file mode 100644
-index 0000000..2db5911
+index 0000000..f0dd912
 --- /dev/null
 +++ b/kiosk.h
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,27 @@
 +#ifndef KIOSK_H
 +#define KIOSK_H
 +
 +#define KIOSK_UNLOCK_FILE "/tmp/kiosk_unlock"
++// The game. A second line tells that a CRT may be connected too, and holds the osd_rotate to use when MiSTer.ini has none.
 +#define KIOSK_TURNED_FILE "/tmp/kiosk_turned_game"
 +// Holds "1" while the picture goes out as direct video, "0" otherwise. With direct_video=2 only this program knows.
 +#define KIOSK_DIRECT_FILE "/tmp/kiosk_direct_video"
++// "1" while an HDMI screen answers, "0" otherwise.
++#define KIOSK_HDMI_FILE "/tmp/kiosk_hdmi_screen"
 +
 +bool kiosk_locked();
 +// True while the game list is up: it reports problems itself, so MiSTer's own messages stay off it.
@@ -983,3 +1001,44 @@ index 59a79a2..cd3584d 100644
  			}
  
  			name = user_io_create_config_name();
+diff --git a/video.cpp b/video.cpp
+index 4ab0228..f746e2b 100644
+--- a/video.cpp
++++ b/video.cpp
+@@ -1965,6 +1965,13 @@ static bool read_edid_segment(uint8_t segment, uint8_t *buf)
+ 	return false;
+ }
+ 
++static bool hdmi_answers = false;
++
++bool video_hdmi_answers()
++{
++	return hdmi_answers;
++}
++
+ static int read_edid(bool force = false)
+ {
+ 	if (force) edid_audio = EDID_STALE;
+@@ -1981,7 +1988,8 @@ static int read_edid(bool force = false)
+ 	{
+ 		//Test if adv7513 senses hdmi clock. If not, don't bother with the edid query
+ 		int hpd_state = i2c_smbus_read_byte_data(hdmi_main_fd, 0x42);
+-		if (hpd_state < 0 || ((hpd_state & 0x60) != 0x60))
++		hdmi_answers = hpd_state >= 0 && (hpd_state & 0x60) == 0x60;
++		if (!hdmi_answers)
+ 		{
+ 			raw_edid_mfg_id_valid = false;
+ 			return 0;
+diff --git a/video.h b/video.h
+index b41f92b..fb31ecb 100644
+--- a/video.h
++++ b/video.h
+@@ -35,6 +35,8 @@ struct VideoInfo
+ extern VideoInfo current_video_info;
+ 
+ bool  video_is_direct();
++// An HDMI screen, or another device, was connected and on when this program started, as it does with every core.
++bool  video_hdmi_answers();
+ bool  video_audio_96k();
+ 
+ void  video_init();

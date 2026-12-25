@@ -35,6 +35,8 @@ struct VideoInfo
 extern VideoInfo current_video_info;
 
 bool  video_is_direct();
+// An HDMI screen, or another device, was connected and on when this program started, as it does with every core.
+bool  video_hdmi_answers();
 bool  video_audio_96k();
 
 void  video_init();

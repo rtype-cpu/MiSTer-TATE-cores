@@ -2,9 +2,12 @@
 #define KIOSK_H
 
 #define KIOSK_UNLOCK_FILE "/tmp/kiosk_unlock"
+// The game. A second line tells that a CRT may be connected too, and holds the osd_rotate to use when MiSTer.ini has none.
 #define KIOSK_TURNED_FILE "/tmp/kiosk_turned_game"
 // Holds "1" while the picture goes out as direct video, "0" otherwise. With direct_video=2 only this program knows.
 #define KIOSK_DIRECT_FILE "/tmp/kiosk_direct_video"
+// "1" while an HDMI screen answers, "0" otherwise.
+#define KIOSK_HDMI_FILE "/tmp/kiosk_hdmi_screen"
 
 bool kiosk_locked();
 // True while the game list is up: it reports problems itself, so MiSTer's own messages stay off it.

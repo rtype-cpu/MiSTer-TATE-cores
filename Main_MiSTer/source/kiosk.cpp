@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include "hardware.h"
@@ -8,6 +9,7 @@
 #include "user_io.h"
 #include "support.h"
 #include "video.h"
+#include "cfg.h"
 #include "input.h"
 #include "joymapping.h"
 #include "kiosk.h"
@@ -76,21 +78,28 @@ void kiosk_close_osd()
 	OsdDisable();
 }
 
-static void note_direct_video()
+static void note(const char *path, int value, int *noted)
 {
-	static int noted = -1;
-	int direct = video_is_direct();
-	if (direct == noted) return;
-	FILE *f = fopen(KIOSK_DIRECT_FILE ".new", "w");
+	char temp[64];
+	if (value == *noted) return;
+	snprintf(temp, sizeof(temp), "%s.new", path);
+	FILE *f = fopen(temp, "w");
 	if (!f) return;
-	bool written = fprintf(f, "%d\n", direct) > 0;
-	if (!fclose(f) && written && !rename(KIOSK_DIRECT_FILE ".new", KIOSK_DIRECT_FILE)) noted = direct;
+	bool written = fprintf(f, "%d\n", value) > 0;
+	if (!fclose(f) && written && !rename(temp, path)) *noted = value;
+}
+
+static void note_screens()
+{
+	static int direct = -1, hdmi = -1;
+	note(KIOSK_HDMI_FILE, video_hdmi_answers(), &hdmi);
+	note(KIOSK_DIRECT_FILE, video_is_direct(), &direct);
 }
 
 // "kiosk_fb 1" / "kiosk_fb 0" in /dev/MiSTer_cmd: show or hide the Linux framebuffer in the menu core.
 void kiosk_fb(bool enable)
 {
-	note_direct_video();
+	note_screens();
 	if (is_menu()) video_fb_enable(enable);
 }
 
@@ -118,7 +127,13 @@ static bool is_turned_game(const char *mra)
 	if (!f) return false;
 	size_t len = fread(path, 1, sizeof(path) - 1, f);
 	fclose(f);
-	return len && !strcmp(path, mra);
+	char *rotate = strchr(path, '\n');
+	if (rotate) *rotate++ = 0;
+	if (!len || strcmp(path, mra)) return false;
+	if (!rotate) return true;
+	if (cfg.vga_scaler) return false;	// a CRT gets the turned picture too
+	if (!cfg.osd_rotate) cfg.osd_rotate = atoi(rotate);
+	return true;
 }
 
 // Finds the next option of the core from index i on: its bits in opt, the text the menu shows as result.
@@ -245,7 +260,7 @@ static void save_then_load()
 void kiosk_poll()
 {
 	static int last_cells = -1;
-	note_direct_video();
+	note_screens();
 	kiosk_input_poll();
 	check_still_turned();
 	if (next_core[0])

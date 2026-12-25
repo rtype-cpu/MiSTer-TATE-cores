@@ -1965,6 +1965,13 @@ static bool read_edid_segment(uint8_t segment, uint8_t *buf)
 	return false;
 }
 
+static bool hdmi_answers = false;
+
+bool video_hdmi_answers()
+{
+	return hdmi_answers;
+}
+
 static int read_edid(bool force = false)
 {
 	if (force) edid_audio = EDID_STALE;
@@ -1981,7 +1988,8 @@ static int read_edid(bool force = false)
 	{
 		//Test if adv7513 senses hdmi clock. If not, don't bother with the edid query
 		int hpd_state = i2c_smbus_read_byte_data(hdmi_main_fd, 0x42);
-		if (hpd_state < 0 || ((hpd_state & 0x60) != 0x60))
+		hdmi_answers = hpd_state >= 0 && (hpd_state & 0x60) == 0x60;
+		if (!hdmi_answers)
 		{
 			raw_edid_mfg_id_valid = false;
 			return 0;

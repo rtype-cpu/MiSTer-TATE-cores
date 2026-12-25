@@ -14,7 +14,7 @@ General Public License, version 3, like the original (`source/LICENSE`).
 
 | File | Change |
 |---|---|
-| `kiosk.cpp`, `kiosk.h` | new: the menu lock, the bar while Start is held, the `kiosk_fb` command, games left unrotated on an HDMI screen, a note of whether direct video is used, the scores of a game somebody played saved before `load_core` starts another |
+| `kiosk.cpp`, `kiosk.h` | new: the menu lock, the bar while Start is held, the `kiosk_fb` command, games left unrotated on an HDMI screen, notes of whether direct video is used and whether an HDMI screen answers, the scores of a game somebody played saved before `load_core` starts another |
 | `kiosk_turned.cpp`, `kiosk_turned.h` | new: which value of a core's rotation option leaves the picture unrotated |
 | `kiosk_flip.cpp`, `kiosk_flip.h` | new: the core options that turn a game's picture, named in the MRA by `<kiosk_flip>` |
 | `kiosk_input.cpp`, `kiosk_input.h` | new: when the controls were last used in a game, for the attract mode of TATE Arcade; a game kept silent until then |
@@ -22,12 +22,15 @@ General Public License, version 3, like the original (`source/LICENSE`).
 | `user_io.cpp` | after a core's settings are loaded, the rotation option is set for such a game, and the options an MRA names in `<kiosk_flip>`; saved settings keep the user's values |
 | `input.cpp` | the menu button does nothing while the lock is on; Start is watched; `kiosk_fb` in `/dev/MiSTer_cmd`; every use of the controls is passed to `kiosk_input.cpp`; `load_core` goes through `kiosk.cpp` |
 | `support/arcade/mra_loader.cpp`, `support/arcade/mra_loader.h` | tells whether a game has a save file |
+| `video.cpp`, `video.h` | tells whether an HDMI screen answered when MiSTer read its data |
 | `audio.cpp` | no sound while a game is kept silent; the volume the user set stays as it is |
 
 The lock is off while the file `/tmp/kiosk_unlock` exists. The rotation option is only touched for the game named in
 `/tmp/kiosk_turned_game`, which TATE Arcade writes when it runs on an HDMI screen turned on its side, and only when the
 picture isn't sent as direct video at that moment. `/tmp/kiosk_direct_video` holds `1` while it is and `0` while it isn't:
-with `direct_video=2` TATE Arcade draws its list by it. The time the
+with `direct_video=2` TATE Arcade draws its list by it. `/tmp/kiosk_hdmi_screen` holds `1` while an HDMI screen answers:
+when `MiSTer.ini` doesn't tell whether the screen is a CRT, TATE Arcade then names the game with a second line, the
+`osd_rotate` to use when `MiSTer.ini` has none, and the game stays unrotated unless `vga_scaler=1`. The time the
 controls were last used in a game goes to `/tmp/kiosk_input`, and a game is silent while `/tmp/kiosk_silent` exists.
 Every other file is as in the original.
 
@@ -40,9 +43,9 @@ With the Arm GNU toolchain 10.2-2020.11 (`arm-none-linux-gnueabihf`) in the PATH
 The result is `bin/MiSTer`; the release holds it as `vertical_menus/tate_arcade/MiSTer_kiosk`. The build puts its date and
 time into the program, so the checksum differs from build to build. To get the released file itself, set both to the ones of
 its build: `VDATE` comes from the `date` command (`261225`), and the compiler takes its time from
-`SOURCE_DATE_EPOCH=1798210912` (2026-12-25 15:01:52 UTC). The released file's sha256:
+`SOURCE_DATE_EPOCH=1798212409` (2026-12-25 15:26:49 UTC). The released file's sha256:
 
-    b276d231835a2d732e7a5b63f6013853c97dfcd14887f47f0b3c51d7afc6121b
+    31442b58a781fdaf5d9f77d3d9cc9bc0cbb486578565962c0b4ae4c46ebef355
 
 It is part of TATE Arcade from MiSTer-TATE 1.8.0 on. The program of 1.7.0 has the source of commit
 [7955363](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/7955363/Main_MiSTer), the one of 1.4.0 to 1.6.0 that of commit
