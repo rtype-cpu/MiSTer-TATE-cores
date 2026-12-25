@@ -16,9 +16,10 @@ General Public License, version 3, like the original (`source/LICENSE`).
 |---|---|
 | `kiosk.cpp`, `kiosk.h` | new: the menu lock, the bar while Start is held, the `kiosk_fb` command, games left unrotated on an HDMI screen |
 | `kiosk_turned.cpp`, `kiosk_turned.h` | new: which value of a core's rotation option leaves the picture unrotated |
+| `kiosk_flip.cpp`, `kiosk_flip.h` | new: the core options that turn a game's picture, named in the MRA by `<kiosk_flip>` |
 | `kiosk_input.cpp`, `kiosk_input.h` | new: when the controls were last used in a game, for the attract mode of TATE Arcade; a game kept silent until then |
 | `menu.cpp` | the menu stays closed while the lock is on; MiSTer's messages stay off the game list |
-| `user_io.cpp` | after a core's settings are loaded, the rotation option is set for such a game; saved settings keep the user's value |
+| `user_io.cpp` | after a core's settings are loaded, the rotation option is set for such a game, and the options an MRA names in `<kiosk_flip>`; saved settings keep the user's values |
 | `input.cpp` | the menu button does nothing while the lock is on; Start is watched; `kiosk_fb` in `/dev/MiSTer_cmd`; every use of the controls is passed to `kiosk_input.cpp` |
 | `audio.cpp` | no sound while a game is kept silent; the volume the user set stays as it is |
 

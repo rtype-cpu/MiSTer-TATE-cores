@@ -43,6 +43,7 @@
 #include "scaler.h"
 #include "support.h"
 #include "kiosk.h"
+#include "kiosk_flip.h"
 
 sd_service_t sd_service = nullptr;
 void (*core_poll)() = nullptr;
@@ -1491,6 +1492,7 @@ void user_io_init(const char *path, const char *xml)
 				}
 
 				if (xml && isXmlName(xml) == 2) mgl_apply_options(config_found);
+				if (xml && isXmlName(xml) == 1) kiosk_flip_set(xml, cur_status);
 				user_io_status_set("[0]", 1);
 				if (xml && isXmlName(xml) == 1) kiosk_keep_unturned(xml);
 			}

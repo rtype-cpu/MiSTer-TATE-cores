@@ -13,6 +13,7 @@
 #include "kiosk.h"
 #include "kiosk_turned.h"
 #include "kiosk_input.h"
+#include "kiosk_flip.h"
 
 #define HOLD_SHOW_MS  2000
 #define HOLD_EXIT_MS  5000
@@ -189,6 +190,7 @@ void kiosk_status_to_save(char *status, int size)
 			else status[bit / 8] &= ~mask;
 		}
 	}
+	if (size == KIOSK_STATUS_SIZE) kiosk_flip_unset(status);
 }
 
 void kiosk_poll()

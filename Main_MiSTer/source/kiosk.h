@@ -14,7 +14,7 @@ void kiosk_start_button(int dev, int pressed);
 void kiosk_poll();
 // For a game that the list started on an HDMI screen turned on its side: the core doesn't turn the picture.
 void kiosk_keep_unturned(const char *mra);
-// The status bits as the user saved them, without that change.
+// The status bits as the user saved them, without that change and without the flip of kiosk_flip.h.
 void kiosk_status_to_save(char *status, int size);
 
 #endif

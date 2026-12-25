@@ -104,10 +104,10 @@ index 0965a6a..0198547 100644
  					{
 diff --git a/kiosk.cpp b/kiosk.cpp
 new file mode 100644
-index 0000000..582212d
+index 0000000..a2b8612
 --- /dev/null
 +++ b/kiosk.cpp
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,232 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <unistd.h>
@@ -123,6 +123,7 @@ index 0000000..582212d
 +#include "kiosk.h"
 +#include "kiosk_turned.h"
 +#include "kiosk_input.h"
++#include "kiosk_flip.h"
 +
 +#define HOLD_SHOW_MS  2000
 +#define HOLD_EXIT_MS  5000
@@ -299,6 +300,7 @@ index 0000000..582212d
 +			else status[bit / 8] &= ~mask;
 +		}
 +	}
++	if (size == KIOSK_STATUS_SIZE) kiosk_flip_unset(status);
 +}
 +
 +void kiosk_poll()
@@ -340,7 +342,7 @@ index 0000000..582212d
 +}
 diff --git a/kiosk.h b/kiosk.h
 new file mode 100644
-index 0000000..853503f
+index 0000000..342b7e0
 --- /dev/null
 +++ b/kiosk.h
 @@ -0,0 +1,20 @@
@@ -360,8 +362,97 @@ index 0000000..853503f
 +void kiosk_poll();
 +// For a game that the list started on an HDMI screen turned on its side: the core doesn't turn the picture.
 +void kiosk_keep_unturned(const char *mra);
-+// The status bits as the user saved them, without that change.
++// The status bits as the user saved them, without that change and without the flip of kiosk_flip.h.
 +void kiosk_status_to_save(char *status, int size);
++
++#endif
+diff --git a/kiosk_flip.cpp b/kiosk_flip.cpp
+new file mode 100644
+index 0000000..e74dd40
+--- /dev/null
++++ b/kiosk_flip.cpp
+@@ -0,0 +1,63 @@
++#include <stdio.h>
++#include <string.h>
++#include <stdint.h>
++#include "kiosk_flip.h"
++
++#define TAG "<kiosk_flip>"
++
++static struct { int lo, hi; uint32_t value; } flips[8];
++static int flip_count = 0;
++static char loaded[KIOSK_STATUS_SIZE];
++
++static uint32_t get_bits(const char *status, int lo, int hi)
++{
++	uint32_t value = 0;
++	for (int bit = lo; bit <= hi; bit++) value |= (uint32_t)((status[bit / 8] >> (bit % 8)) & 1) << (bit - lo);
++	return value;
++}
++
++static void set_bits(char *status, int lo, int hi, uint32_t value)
++{
++	for (int bit = lo; bit <= hi; bit++)
++	{
++		char mask = 1 << (bit % 8);
++		if ((value >> (bit - lo)) & 1) status[bit / 8] |= mask;
++		else status[bit / 8] &= ~mask;
++	}
++}
++
++bool kiosk_flip_set(const char *mra, char *status)
++{
++	char start[4096] = {};
++	flip_count = 0;
++	FILE *f = fopen(mra, "r");
++	if (!f) return false;
++	size_t size = fread(start, 1, sizeof(start) - 1, f);
++	fclose(f);
++
++	const char *p = size ? strstr(start, TAG) : NULL;
++	if (!p) return false;
++	p += strlen(TAG);
++	memcpy(loaded, status, sizeof(loaded));
++	int lo, hi, length;
++	unsigned value;
++	while (flip_count < 8 && sscanf(p, "%d-%d=%u%n", &lo, &hi, &value, &length) == 3)
++	{
++		if (lo < 0 || hi < lo || hi - lo > 31 || hi >= KIOSK_STATUS_SIZE * 8) break;
++		flips[flip_count++] = { lo, hi, value };
++		set_bits(status, lo, hi, value);
++		printf("Flip: status bits %d-%d = %u\n", lo, hi, value);
++		p += length;
++		if (*p++ != '+') break;
++	}
++	return flip_count > 0;
++}
++
++void kiosk_flip_unset(char *status)
++{
++	for (int i = 0; i < flip_count; i++)
++	{
++		auto &f = flips[i];
++		if (get_bits(status, f.lo, f.hi) == f.value) set_bits(status, f.lo, f.hi, get_bits(loaded, f.lo, f.hi));
++	}
++}
+diff --git a/kiosk_flip.h b/kiosk_flip.h
+new file mode 100644
+index 0000000..bf8f05b
+--- /dev/null
++++ b/kiosk_flip.h
+@@ -0,0 +1,14 @@
++#ifndef KIOSK_FLIP_H
++#define KIOSK_FLIP_H
++
++#define KIOSK_STATUS_SIZE 16
++
++// The game list names the option that turns a game's picture in the MRA it makes, near its start:
++// <kiosk_flip>lo-hi=value</kiosk_flip>, the bits of the core's status word; several are joined with +.
++
++// Sets them in the status that was just loaded. False: this MRA names none.
++bool kiosk_flip_set(const char *mra, char *status);
++// Gives those bits their loaded values back in a status that is saved. An option that the user changed since stays.
++void kiosk_flip_unset(char *status);
 +
 +#endif
 diff --git a/kiosk_input.cpp b/kiosk_input.cpp
@@ -761,18 +852,19 @@ index c7efa57..a6ca7cb 100644
  	{
  		OSD_PrintInfo(message, &width, &height, frame);
 diff --git a/user_io.cpp b/user_io.cpp
-index 59a79a2..dd2d4f2 100644
+index 59a79a2..cd3584d 100644
 --- a/user_io.cpp
 +++ b/user_io.cpp
-@@ -42,6 +42,7 @@
+@@ -42,6 +42,8 @@
  #include "frame_timer.h"
  #include "scaler.h"
  #include "support.h"
 +#include "kiosk.h"
++#include "kiosk_flip.h"
  
  sd_service_t sd_service = nullptr;
  void (*core_poll)() = nullptr;
-@@ -375,7 +376,10 @@ void user_io_status_set(const char *opt, uint32_t value, int ex)
+@@ -375,7 +377,10 @@ void user_io_status_set(const char *opt, uint32_t value, int ex)
  
  int user_io_status_save(const char *filename)
  {
@@ -784,9 +876,11 @@ index 59a79a2..dd2d4f2 100644
  }
  
  void user_io_status_reset()
-@@ -1488,6 +1492,7 @@ void user_io_init(const char *path, const char *xml)
+@@ -1487,7 +1492,9 @@ void user_io_init(const char *path, const char *xml)
+ 				}
  
  				if (xml && isXmlName(xml) == 2) mgl_apply_options(config_found);
++				if (xml && isXmlName(xml) == 1) kiosk_flip_set(xml, cur_status);
  				user_io_status_set("[0]", 1);
 +				if (xml && isXmlName(xml) == 1) kiosk_keep_unturned(xml);
  			}
