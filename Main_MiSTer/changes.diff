@@ -777,10 +777,10 @@ index 0000000..8194d5c
 +#endif
 diff --git a/kiosk_picture.cpp b/kiosk_picture.cpp
 new file mode 100644
-index 0000000..ce59d7b
+index 0000000..8cb13c9
 --- /dev/null
 +++ b/kiosk_picture.cpp
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,235 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <strings.h>
@@ -799,7 +799,8 @@ index 0000000..ce59d7b
 +#define PICTURE     0x22001000      // after the 32 MB for the cores and the 4 KB for the palette
 +#define FORMAT      0x8016          // on, 32 bits, red first
 +#define LIST_MS     20000           // the game list isn't coming
-+#define LOADING_MS  200             // before that, how long the ROMs will take is a guess
++#define LOADING_MS  150             // before that, how long a step will take is a guess
++#define SMALL_ROM   65536           // settings and the like: sent at once
 +#define LEFT_MS     800             // a picture for less than that would only flash
 +#define PLL_MS      50
 +#define MODE_60HZ   "640,30,60,70,240,4,4,14,12587"        // both 15.73 kHz
@@ -943,11 +944,11 @@ index 0000000..ce59d7b
 +	return wanted;
 +}
 +
-+static void loading_note(int percent)
++static void loading_note(int read, int sent)
 +{
 +	FILE *f = fopen(KIOSK_LOADING_FILE ".new", "w");
 +	if (!f) return;
-+	bool written = fprintf(f, "%d\n", percent) > 0;
++	bool written = fprintf(f, "%d %d\n", read, sent) > 0;
 +	if (!fclose(f) && written) rename(KIOSK_LOADING_FILE ".new", KIOSK_LOADING_FILE);
 +}
 +
@@ -973,31 +974,32 @@ index 0000000..ce59d7b
 +	return true;
 +}
 +
-+void kiosk_loading(int current, int max)
++void kiosk_loading(const char *title, int current, int max)
 +{
 +	static bool crt = false;
-+	static unsigned long start = 0;
-+	static int noted = -1;
-+	if (loading == OFF || max <= 0) return;
-+	if (loading == UNKNOWN)
++	static unsigned long start = 0;      // of this step: reading the files, or sending one ROM
++	static int done[2] = {};
++	if (loading == OFF) return;
++	if (loading == UNKNOWN) loading = loading_wanted(&crt) ? WAITING : OFF;
++	if (max <= 0 || !title)
 +	{
-+		loading = loading_wanted(&crt) ? WAITING : OFF;
 +		start = GetTimer(0);
 +		return;
 +	}
++	bool sending = !strcmp(title, "Sending");
++	if (sending && max < SMALL_ROM) return;
 +	int percent = (int)((int64_t)current * 100 / max);
 +	if (percent > 100) percent = 100;
++	bool more = percent > done[sending];
++	if (more) done[sending] = percent;
 +	if (loading == WAITING)
 +	{
 +		unsigned long passed = GetTimer(0) - start;
 +		if (percent <= 0 || passed < LOADING_MS || passed * (100 - percent) < (unsigned long)LEFT_MS * percent) return;
 +		loading = loading_show(crt) ? SHOWN : OFF;
++		more = true;
 +	}
-+	if (loading == SHOWN && percent > noted)
-+	{
-+		noted = percent;
-+		loading_note(percent);
-+	}
++	if (loading == SHOWN && more) loading_note(done[0], done[1]);
 +}
 +
 +void kiosk_loading_end()
@@ -1016,10 +1018,10 @@ index 0000000..ce59d7b
 +}
 diff --git a/kiosk_picture.h b/kiosk_picture.h
 new file mode 100644
-index 0000000..fb7743b
+index 0000000..ee28bde
 --- /dev/null
 +++ b/kiosk_picture.h
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,34 @@
 +#ifndef KIOSK_PICTURE_H
 +#define KIOSK_PICTURE_H
 +
@@ -1044,11 +1046,12 @@ index 0000000..fb7743b
 +void kiosk_picture_poll();
 +
 +// The game list's page while the ROMs are copied. The list writes "crt" or "hdmi" here before it starts a game; the new program
-+// writes the percentage in its place while the picture shows, and removes the file once the game runs.
++// writes two percentages in its place while the picture shows, and removes the file once the game runs: how much of the MRA's files
++// is read, and how much of the ROM is sent to the core. A ROM with an address in the MRA is only read.
 +#define KIOSK_LOADING_FILE "/tmp/kiosk_loading"
 +
 +// From ProgressMessage. Shows the picture unless the rest won't take long enough to be worth it.
-+void kiosk_loading(int current, int max);
++void kiosk_loading(const char *title, int current, int max);
 +// The game runs. Only the first call after the program has started counts.
 +void kiosk_loading_end();
 +
@@ -1183,7 +1186,7 @@ index 0000000..0168a74
 +
 +#endif
 diff --git a/menu.cpp b/menu.cpp
-index c7efa57..004aaaa 100644
+index c7efa57..1252eb7 100644
 --- a/menu.cpp
 +++ b/menu.cpp
 @@ -50,6 +50,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
@@ -1250,7 +1253,7 @@ index c7efa57..004aaaa 100644
  void ProgressMessage(const char* title, const char* text, int current, int max)
  {
  	static int progress;
-+	kiosk_loading(current, max);
++	kiosk_loading(title, current, max);
  	if (!current && !max)
  	{
  		progress = -1;

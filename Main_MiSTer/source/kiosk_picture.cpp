@@ -16,7 +16,8 @@
 #define PICTURE     0x22001000      // after the 32 MB for the cores and the 4 KB for the palette
 #define FORMAT      0x8016          // on, 32 bits, red first
 #define LIST_MS     20000           // the game list isn't coming
-#define LOADING_MS  200             // before that, how long the ROMs will take is a guess
+#define LOADING_MS  150             // before that, how long a step will take is a guess
+#define SMALL_ROM   65536           // settings and the like: sent at once
 #define LEFT_MS     800             // a picture for less than that would only flash
 #define PLL_MS      50
 #define MODE_60HZ   "640,30,60,70,240,4,4,14,12587"        // both 15.73 kHz
@@ -160,11 +161,11 @@ static bool loading_wanted(bool *crt)
 	return wanted;
 }
 
-static void loading_note(int percent)
+static void loading_note(int read, int sent)
 {
 	FILE *f = fopen(KIOSK_LOADING_FILE ".new", "w");
 	if (!f) return;
-	bool written = fprintf(f, "%d\n", percent) > 0;
+	bool written = fprintf(f, "%d %d\n", read, sent) > 0;
 	if (!fclose(f) && written) rename(KIOSK_LOADING_FILE ".new", KIOSK_LOADING_FILE);
 }
 
@@ -190,31 +191,32 @@ static bool loading_show(bool crt)
 	return true;
 }
 
-void kiosk_loading(int current, int max)
+void kiosk_loading(const char *title, int current, int max)
 {
 	static bool crt = false;
-	static unsigned long start = 0;
-	static int noted = -1;
-	if (loading == OFF || max <= 0) return;
-	if (loading == UNKNOWN)
+	static unsigned long start = 0;      // of this step: reading the files, or sending one ROM
+	static int done[2] = {};
+	if (loading == OFF) return;
+	if (loading == UNKNOWN) loading = loading_wanted(&crt) ? WAITING : OFF;
+	if (max <= 0 || !title)
 	{
-		loading = loading_wanted(&crt) ? WAITING : OFF;
 		start = GetTimer(0);
 		return;
 	}
+	bool sending = !strcmp(title, "Sending");
+	if (sending && max < SMALL_ROM) return;
 	int percent = (int)((int64_t)current * 100 / max);
 	if (percent > 100) percent = 100;
+	bool more = percent > done[sending];
+	if (more) done[sending] = percent;
 	if (loading == WAITING)
 	{
 		unsigned long passed = GetTimer(0) - start;
 		if (percent <= 0 || passed < LOADING_MS || passed * (100 - percent) < (unsigned long)LEFT_MS * percent) return;
 		loading = loading_show(crt) ? SHOWN : OFF;
+		more = true;
 	}
-	if (loading == SHOWN && percent > noted)
-	{
-		noted = percent;
-		loading_note(percent);
-	}
+	if (loading == SHOWN && more) loading_note(done[0], done[1]);
 }
 
 void kiosk_loading_end()

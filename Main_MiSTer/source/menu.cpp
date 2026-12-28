@@ -9601,7 +9601,7 @@ static void progress_boxes(char *out, int boxes, int value, int max)
 void ProgressMessage(const char* title, const char* text, int current, int max)
 {
 	static int progress;
-	kiosk_loading(current, max);
+	kiosk_loading(title, current, max);
 	if (!current && !max)
 	{
 		progress = -1;
