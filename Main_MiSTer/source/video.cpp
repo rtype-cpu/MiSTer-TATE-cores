@@ -4531,15 +4531,26 @@ void video_cmd(char *cmd)
 	}
 }
 
-void video_set_for_now(const char *mode)
+void video_set_for_now(const char *mode, bool same_clock)
 {
 	static vmode_custom_t before;
+	static bool other = false;
 	vmode_custom_t v = {};
 	char work[64];
-	if (!mode) video_set_mode(&before, 0);
+	if (!mode)
+	{
+		if (other) video_set_mode(&before, 0);
+		other = false;
+	}
 	else if (parse_custom_video_mode(strcpyz(work, mode), &v) == -2)
 	{
-		before = v_cur;
+		if (!other) before = v_cur;
+		other = true;
+		if (same_clock)
+		{
+			for (int i = 9; i < 21; i++) v.item[i] = before.item[i];      // the PLL
+			v.Fpix = before.Fpix;
+		}
 		video_set_mode(&v, 0);            // 0: at its own rate, never pulled along by the core's
 	}
 }

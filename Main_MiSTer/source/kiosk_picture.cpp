@@ -23,7 +23,7 @@
 #define LOADING_MS  150             // before that, how long a step will take is a guess
 #define SMALL_ROM   65536           // settings and the like: sent at once
 #define LEFT_MS     800             // a picture for less than that would only flash
-#define STEADY_MS   60              // the new rate has to hold for some pictures before a CRT gets it
+#define STEADY_MS   80              // the new rate has to hold for some pictures before a CRT gets it
 #define FIRST_MS    6000            // the game's first picture isn't waited for any longer
 #define LOOK_MS     50
 #define FRAME       0x20000000      // where the scaler puts the core's pictures, also while it shows ours (scaler.h)
@@ -189,22 +189,22 @@ static void loading_note(int read, int sent)
 
 static bool near(uint32_t time, uint32_t wanted, uint32_t off) { return time && time + off >= wanted && time <= wanted + off; }
 
-// Waits until the scaler's pictures have taken the wanted time for a while, 0: any time that stays the same. Returns the last time, 0 when
-// it doesn't get there.
-static uint32_t wait_for_time(uint32_t wanted, uint32_t off, int steady_ms)
+// Waits until the scaler's pictures have taken the wanted time for a while, 0: any time that stays the same. Returns the last time either way.
+static bool wait_for_time(uint32_t wanted, uint32_t off, int steady_ms, uint32_t *last)
 {
 	unsigned long end = GetTimer(RATE_MS), steady = 0;
-	uint32_t last = 0;
+	*last = 0;
 	while (!CheckTimer(end))
 	{
 		uint32_t time = video_scaler_time();
-		if (!(wanted ? near(time, wanted, off) : near(time, last, last / 100))) steady = 0;
+		bool good = wanted ? near(time, wanted, off) : near(time, *last, *last / 100);
+		*last = time;
+		if (!good) steady = 0;
 		else if (!steady) steady = GetTimer(steady_ms);
-		else if (CheckTimer(steady)) return time;
-		last = time;
+		else if (CheckTimer(steady)) return true;
 		usleep(5000);
 	}
-	return 0;
+	return false;
 }
 
 static void mode_back()
@@ -213,34 +213,35 @@ static void mode_back()
 	user_io_send_buttons(1);
 }
 
-// Puts the scaler into a 15 kHz mode and proves it. The time of a picture alone doesn't: at 60 Hz it is almost the same in every mode. But
-// the core takes the new mode's size at once and its pixel clock only after the next command with the switches. In between, the old clock
-// draws the new picture, so its time tells how many dots that has: 209600 with 262 lines, where the smallest ordinary mode has 420000.
-// With that size and then the exact time of ours the clock is ours as well.
+// Puts the scaler into a 15 kHz mode and proves it. The time of a picture alone doesn't: at 60 Hz it is almost the same in every mode. So the
+// scaler first gets the new size with the clock it has. The time of a picture then tells how many dots it has: 209600 with 262 lines, where
+// the smallest ordinary mode has 420000. After that comes the same size with its own clock, and the exact time proves the clock.
 static bool to_15khz(bool pal)
 {
+	const char *mode = pal ? MODE_50HZ : MODE_60HZ;
+	uint32_t before = 0, between = 0, last = 0;
 	int dots = video_dots();
-	uint32_t before = wait_for_time(0, 0, OLD_MS);
-	if (!before || dots <= 0)
+	if (!wait_for_time(0, 0, OLD_MS, &before) || dots <= 0)
 	{
-		printf("The scaler's picture can't be measured: no loading page.\n");
+		printf("Scaler: %d dots, can't be measured (%u): no loading page.\n", dots, before);
 		return false;
 	}
-	video_set_for_now(pal ? MODE_50HZ : MODE_60HZ);
+	video_set_for_now(mode, true);
 	int new_dots = video_dots();
-	uint32_t between = (uint32_t)((uint64_t)before * new_dots / dots);
+	uint32_t wanted = (uint32_t)((uint64_t)before * new_dots / dots);
 	page_time = (uint32_t)(new_dots * 100000ULL / MODE_KHZ);
-	modes = video_modes_sent();
-	uint32_t time = 0;
-	bool sure = new_dots == (pal ? 312 : 262) * 800 && dots > new_dots * 3 / 2;
-	if (sure) time = wait_for_time(between, between / 50, OLD_MS);
-	printf("Scaler: %d dots took %u, %d dots at the same clock %u, expected %u\n", dots, before, new_dots, time, between);
-	if (time)
+	bool sure = new_dots == (pal ? 312 : 262) * 800 && dots > new_dots * 3 / 2 && wait_for_time(wanted, wanted / 50, OLD_MS, &between);
+	printf("Scaler: %d dots took %u, %d dots at the same clock %u, expected %u\n", dots, before, new_dots, between, wanted);
+	if (sure)
 	{
-		user_io_send_buttons(1);
-		if (wait_for_time(page_time, TIME_OFF, STEADY_MS)) return true;
+		video_set_for_now(mode);
+		modes = video_modes_sent();
+		user_io_send_buttons(1);        // starts the new clock. A core that draws starts it by itself too, up to two pictures later
+		sure = wait_for_time(page_time, TIME_OFF, STEADY_MS, &last);
+		printf("Scaler: %d dots at their own clock %u, expected %u\n", new_dots, last, page_time);
 	}
-	printf("The scaler isn't at 15 kHz: no loading page.\n");
+	if (sure) return true;
+	printf("The scaler isn't proven to be at 15 kHz: no loading page.\n");
 	mode_back();
 	return false;
 }
