@@ -18,11 +18,14 @@
 #define RATES_FILE  "/tmp/kiosk_rates"                     // when it is there, each page on a CRT adds what was measured
 #define MODE_FILE   "/sys/module/MiSTer_fb/parameters/mode" // writing it clears the framebuffer
 #define PICTURE     0x22001000      // after the 32 MB for the cores and the 4 KB for the palette
+#define BLACK       0x227E9000      // MiSTer's own background in the menu core, unused while a game runs
+#define BLACK_SIZE  (1920 * 1080 * 4)
 #define FORMAT      0x8016          // on, 32 bits, red first
 #define LIST_MS     20000           // the game list isn't coming
 #define LOADING_MS  150             // before that, how long a step will take is a guess
 #define SMALL_ROM   65536           // settings and the like: sent at once
 #define LEFT_MS     800             // a picture for less than that would only flash
+#define CATCH_MS    250             // the page's place stays black until a CRT has caught the scaler's picture
 #define STEADY_MS   80              // the new rate has to hold for some pictures before a CRT gets it
 #define FIRST_MS    6000            // the game's first picture isn't waited for any longer
 #define LOOK_MS     50
@@ -90,12 +93,12 @@ void kiosk_picture_prepare(bool menu)
 	fclose(f);
 }
 
-static void send_place(const note_t &note, int width, int height)
+static void send_place(const note_t &note, int width, int height, unsigned picture = PICTURE)
 {
 	spi_uio_cmd_cont(UIO_SET_FBUF);
 	spi_w(FORMAT);
-	spi_w((uint16_t)PICTURE);
-	spi_w(PICTURE >> 16);
+	spi_w((uint16_t)picture);
+	spi_w(picture >> 16);
 	spi_w(note.width);
 	spi_w(note.height);
 	spi_w(0);
@@ -247,8 +250,28 @@ static bool to_15khz(bool pal)
 	return false;
 }
 
+static void crt_back()
+{
+	set_vga_fb(0);
+	unlink(ON_CRT_FILE);
+}
+
+static bool black_there(const note_t &note)
+{
+	int size = note.width * note.height * 4;
+	if (size <= 0 || size > BLACK_SIZE) return false;
+	static void *black = NULL;
+	if (!black) black = shmem_map(BLACK, BLACK_SIZE);
+	if (black) memset(black, 0, size);
+	return black != NULL;
+}
+
+static bool page_right();
+
 // A CRT gets the picture by way of the scaler, which has to run at 15 kHz before it reaches the analog output. An HDMI screen on
 // the same MiSTer would follow into that mode, so then the CRT stays black.
+// The scaler goes over to another place in the middle of a picture, which comes out garbled, and a CRT needs some pictures to catch the new
+// ones. Both happen with a black picture of the same size. After that only the address changes.
 static bool loading_show(bool crt)
 {
 	note_t note;
@@ -263,20 +286,21 @@ static bool loading_show(bool crt)
 	}
 	int width, height;
 	video_get_size(&width, &height);
-	send_place(note, width, height);
+	send_place(note, width, height, black_there(note) ? BLACK : PICTURE);
 	if (other_mode)
 	{
+		usleep(LOOK_MS * 1000);
 		FILE *f = fopen(ON_CRT_FILE, "w");
 		if (f) fclose(f);
 		set_vga_fb(1);
 	}
+	for (int ms = 0; ms < CATCH_MS; ms += LOOK_MS)
+	{
+		usleep(LOOK_MS * 1000);
+		if (!page_right()) return false;
+	}
+	send_place(note, width, height);
 	return true;
-}
-
-static void crt_back()
-{
-	set_vga_fb(0);
-	unlink(ON_CRT_FILE);
 }
 
 bool kiosk_loading_off()
@@ -416,6 +440,8 @@ static bool game_draws()
 	good = lit > width * rows / 250 ? good + 1 : 0;
 	return good >= 2;
 }
+
+bool kiosk_loading_starts() { return !ended && kiosk_locked(); }
 
 bool kiosk_loading_holds() { return loading == HOLDING; }
 

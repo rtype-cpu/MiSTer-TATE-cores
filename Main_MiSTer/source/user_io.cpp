@@ -422,7 +422,7 @@ static void set_emu_mode(int mode)
 	case EMU_JOY0:
 		emu_led = 0x20;
 		user_io_set_kbd_led(HID_LED_NUM_LOCK | HID_LED_SCROLL_LOCK, HID_LED_NUM_LOCK);
-		Info("Kbd mode: Joystick 1", 1000);
+		if (!kiosk_loading_starts()) Info("Kbd mode: Joystick 1", 1000);
 		break;
 
 	case EMU_JOY1:

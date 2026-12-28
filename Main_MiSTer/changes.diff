@@ -801,10 +801,10 @@ index 0000000..8194d5c
 +#endif
 diff --git a/kiosk_picture.cpp b/kiosk_picture.cpp
 new file mode 100644
-index 0000000..6a1e76e
+index 0000000..a0b2d28
 --- /dev/null
 +++ b/kiosk_picture.cpp
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,464 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <strings.h>
@@ -825,11 +825,14 @@ index 0000000..6a1e76e
 +#define RATES_FILE  "/tmp/kiosk_rates"                     // when it is there, each page on a CRT adds what was measured
 +#define MODE_FILE   "/sys/module/MiSTer_fb/parameters/mode" // writing it clears the framebuffer
 +#define PICTURE     0x22001000      // after the 32 MB for the cores and the 4 KB for the palette
++#define BLACK       0x227E9000      // MiSTer's own background in the menu core, unused while a game runs
++#define BLACK_SIZE  (1920 * 1080 * 4)
 +#define FORMAT      0x8016          // on, 32 bits, red first
 +#define LIST_MS     20000           // the game list isn't coming
 +#define LOADING_MS  150             // before that, how long a step will take is a guess
 +#define SMALL_ROM   65536           // settings and the like: sent at once
 +#define LEFT_MS     800             // a picture for less than that would only flash
++#define CATCH_MS    250             // the page's place stays black until a CRT has caught the scaler's picture
 +#define STEADY_MS   80              // the new rate has to hold for some pictures before a CRT gets it
 +#define FIRST_MS    6000            // the game's first picture isn't waited for any longer
 +#define LOOK_MS     50
@@ -897,12 +900,12 @@ index 0000000..6a1e76e
 +	fclose(f);
 +}
 +
-+static void send_place(const note_t &note, int width, int height)
++static void send_place(const note_t &note, int width, int height, unsigned picture = PICTURE)
 +{
 +	spi_uio_cmd_cont(UIO_SET_FBUF);
 +	spi_w(FORMAT);
-+	spi_w((uint16_t)PICTURE);
-+	spi_w(PICTURE >> 16);
++	spi_w((uint16_t)picture);
++	spi_w(picture >> 16);
 +	spi_w(note.width);
 +	spi_w(note.height);
 +	spi_w(0);
@@ -1054,8 +1057,28 @@ index 0000000..6a1e76e
 +	return false;
 +}
 +
++static void crt_back()
++{
++	set_vga_fb(0);
++	unlink(ON_CRT_FILE);
++}
++
++static bool black_there(const note_t &note)
++{
++	int size = note.width * note.height * 4;
++	if (size <= 0 || size > BLACK_SIZE) return false;
++	static void *black = NULL;
++	if (!black) black = shmem_map(BLACK, BLACK_SIZE);
++	if (black) memset(black, 0, size);
++	return black != NULL;
++}
++
++static bool page_right();
++
 +// A CRT gets the picture by way of the scaler, which has to run at 15 kHz before it reaches the analog output. An HDMI screen on
 +// the same MiSTer would follow into that mode, so then the CRT stays black.
++// The scaler goes over to another place in the middle of a picture, which comes out garbled, and a CRT needs some pictures to catch the new
++// ones. Both happen with a black picture of the same size. After that only the address changes.
 +static bool loading_show(bool crt)
 +{
 +	note_t note;
@@ -1070,20 +1093,21 @@ index 0000000..6a1e76e
 +	}
 +	int width, height;
 +	video_get_size(&width, &height);
-+	send_place(note, width, height);
++	send_place(note, width, height, black_there(note) ? BLACK : PICTURE);
 +	if (other_mode)
 +	{
++		usleep(LOOK_MS * 1000);
 +		FILE *f = fopen(ON_CRT_FILE, "w");
 +		if (f) fclose(f);
 +		set_vga_fb(1);
 +	}
++	for (int ms = 0; ms < CATCH_MS; ms += LOOK_MS)
++	{
++		usleep(LOOK_MS * 1000);
++		if (!page_right()) return false;
++	}
++	send_place(note, width, height);
 +	return true;
-+}
-+
-+static void crt_back()
-+{
-+	set_vga_fb(0);
-+	unlink(ON_CRT_FILE);
 +}
 +
 +bool kiosk_loading_off()
@@ -1224,6 +1248,8 @@ index 0000000..6a1e76e
 +	return good >= 2;
 +}
 +
++bool kiosk_loading_starts() { return !ended && kiosk_locked(); }
++
 +bool kiosk_loading_holds() { return loading == HOLDING; }
 +
 +void kiosk_loading_poll(bool leave)
@@ -1245,10 +1271,10 @@ index 0000000..6a1e76e
 +}
 diff --git a/kiosk_picture.h b/kiosk_picture.h
 new file mode 100644
-index 0000000..62e34b6
+index 0000000..939f803
 --- /dev/null
 +++ b/kiosk_picture.h
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,46 @@
 +#ifndef KIOSK_PICTURE_H
 +#define KIOSK_PICTURE_H
 +
@@ -1283,6 +1309,8 @@ index 0000000..62e34b6
 +void kiosk_loading(const char *title, int current, int max);
 +// While the program runs. The page stays until the game draws something, or somebody holds Start (leave).
 +void kiosk_loading_poll(bool leave);
++// True while the program starts with the lock on. Not every note of MiSTer's belongs on the way into a game.
++bool kiosk_loading_starts();
 +// The scaler belongs to the page: its mode has to stay.
 +bool kiosk_loading_holds();
 +// Before the scaler gets any mode: a CRT that has the page goes back to the core's own picture first.
@@ -1528,7 +1556,7 @@ index ad5c0ff..0ee2022 100644
  
  mgl_struct* mgl_parse(const char *xml);
 diff --git a/user_io.cpp b/user_io.cpp
-index 59a79a2..0bfecd4 100644
+index 59a79a2..3921c3f 100644
 --- a/user_io.cpp
 +++ b/user_io.cpp
 @@ -42,6 +42,9 @@
@@ -1561,6 +1589,15 @@ index 59a79a2..0bfecd4 100644
  }
  
  void user_io_status_reset()
+@@ -415,7 +422,7 @@ static void set_emu_mode(int mode)
+ 	case EMU_JOY0:
+ 		emu_led = 0x20;
+ 		user_io_set_kbd_led(HID_LED_NUM_LOCK | HID_LED_SCROLL_LOCK, HID_LED_NUM_LOCK);
+-		Info("Kbd mode: Joystick 1", 1000);
++		if (!kiosk_loading_starts()) Info("Kbd mode: Joystick 1", 1000);
+ 		break;
+ 
+ 	case EMU_JOY1:
 @@ -1487,7 +1494,9 @@ void user_io_init(const char *path, const char *xml)
  				}
  

@@ -32,6 +32,8 @@ void kiosk_picture_poll();
 void kiosk_loading(const char *title, int current, int max);
 // While the program runs. The page stays until the game draws something, or somebody holds Start (leave).
 void kiosk_loading_poll(bool leave);
+// True while the program starts with the lock on. Not every note of MiSTer's belongs on the way into a game.
+bool kiosk_loading_starts();
 // The scaler belongs to the page: its mode has to stay.
 bool kiosk_loading_holds();
 // Before the scaler gets any mode: a CRT that has the page goes back to the core's own picture first.
