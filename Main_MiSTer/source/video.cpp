@@ -28,6 +28,7 @@
 #include "profiling.h"
 #include "offload.h"
 #include "hdmi_cec.h"
+#include "kiosk_picture.h"
 
 #include "support.h"
 #include "support/arcade/mra_loader.h"
@@ -2533,7 +2534,7 @@ static void fb_init()
 			printf("Unable to mmap FB!\n");
 		}
 	}
-	spi_uio_cmd16(UIO_SET_FBUF, 0);
+	if (!kiosk_picture_held()) spi_uio_cmd16(UIO_SET_FBUF, 0);
 }
 
 // Structure to hold DAC configuration
@@ -3645,6 +3646,7 @@ static void fb_write_module_params()
 	int width = con_width;
 	int height = con_height;
 	int font = !con_crt ? 0 : (height < 400) ? 8 : 16;
+	if (kiosk_picture_size(width, height)) return;
 
 	offload_add_work([=]
 	{
@@ -3667,6 +3669,12 @@ static void fb_write_module_params()
 void video_fb_enable(int enable, int n)
 {
 	PROFILE_FUNCTION();
+
+	if (kiosk_picture_held())
+	{
+		enable = 1;
+		n = 0;
+	}
 
 	if (fb_base)
 	{

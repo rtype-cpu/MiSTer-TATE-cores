@@ -17,6 +17,7 @@
 #include "shmem.h"
 #include "offload.h"
 #include "ide.h"
+#include "kiosk_picture.h"
 
 #include "fpga_base_addr_ac5.h"
 #include "fpga_manager.h"
@@ -637,6 +638,7 @@ char *getappname()
 
 void app_restart(const char *path, const char *xml, const char *exe)
 {
+	kiosk_picture_show(path);
 	ide_flush();
 	sync();
 	fpga_core_reset(1);

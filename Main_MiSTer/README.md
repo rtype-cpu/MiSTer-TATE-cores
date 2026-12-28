@@ -18,11 +18,13 @@ General Public License, version 3, like the original (`source/LICENSE`).
 | `kiosk_turned.cpp`, `kiosk_turned.h` | new: which value of a core's rotation option leaves the picture unrotated |
 | `kiosk_flip.cpp`, `kiosk_flip.h` | new: the core options that turn a game's picture, named in the MRA by `<kiosk_flip>` |
 | `kiosk_input.cpp`, `kiosk_input.h` | new: when the controls were last used in a game, for the attract mode of TATE Arcade; a game kept silent until then |
-| `menu.cpp` | the menu stays closed while the lock is on; MiSTer's messages stay off the game list |
-| `user_io.cpp` | after a core's settings are loaded, the rotation option is set for such a game, and the options an MRA names in `<kiosk_flip>`; saved settings keep the user's values |
+| `kiosk_picture.cpp`, `kiosk_picture.h` | new: the picture of the game list, or black, shows from the moment the menu core runs, instead of its noise; what has to be on the card is written before a core is loaded |
+| `menu.cpp` | the menu stays closed while the lock is on; MiSTer's messages stay off the game list, and its loading box off a game that starts |
+| `user_io.cpp` | after a core's settings are loaded, the rotation option is set for such a game, and the options an MRA names in `<kiosk_flip>`; saved settings keep the user's values; the status bit that shows the framebuffer stays on while its picture is held |
 | `input.cpp` | the menu button does nothing while the lock is on; Start is watched; `kiosk_fb` in `/dev/MiSTer_cmd`; every use of the controls is passed to `kiosk_input.cpp`; `load_core` goes through `kiosk.cpp` |
 | `support/arcade/mra_loader.cpp`, `support/arcade/mra_loader.h` | tells whether a game has a save file |
-| `video.cpp`, `video.h` | tells whether an HDMI screen answered when MiSTer read its data |
+| `fpga_io.cpp` | calls `kiosk_picture.cpp` when a core has been loaded |
+| `video.cpp`, `video.h` | the framebuffer stays on and keeps its picture while `kiosk_picture.cpp` holds it; tells whether an HDMI screen answered when MiSTer read its data |
 | `audio.cpp` | no sound while a game is kept silent; the volume the user set stays as it is |
 
 The lock is off while the file `/tmp/kiosk_unlock` exists. The rotation option is only touched for the game named in

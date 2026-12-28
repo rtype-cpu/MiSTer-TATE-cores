@@ -16,6 +16,7 @@
 #include "kiosk_turned.h"
 #include "kiosk_input.h"
 #include "kiosk_flip.h"
+#include "kiosk_picture.h"
 
 #define HOLD_SHOW_MS  2000
 #define HOLD_EXIT_MS  5000
@@ -100,6 +101,7 @@ static void note_screens()
 void kiosk_fb(bool enable)
 {
 	note_screens();
+	kiosk_picture_release();
 	if (is_menu()) video_fb_enable(enable);
 }
 
@@ -224,6 +226,7 @@ void kiosk_status_to_save(char *status, int size)
 
 static void load_core(const char *path)
 {
+	kiosk_picture_prepare(false);
 	if (isXmlName(path)) xml_load(path);
 	else fpga_load_rbf(path);
 }
@@ -261,6 +264,7 @@ void kiosk_poll()
 {
 	static int last_cells = -1;
 	note_screens();
+	kiosk_picture_poll();
 	kiosk_input_poll();
 	check_still_turned();
 	if (next_core[0])
@@ -293,6 +297,7 @@ void kiosk_poll()
 	if (CheckTimer(hold_exit))
 	{
 		hold_dev = -1;
+		kiosk_picture_prepare(true);
 		fpga_load_rbf(NULL);
 		return;
 	}

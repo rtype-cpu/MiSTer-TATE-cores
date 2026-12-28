@@ -44,6 +44,7 @@
 #include "support.h"
 #include "kiosk.h"
 #include "kiosk_flip.h"
+#include "kiosk_picture.h"
 
 sd_service_t sd_service = nullptr;
 void (*core_poll)() = nullptr;
@@ -366,6 +367,7 @@ void user_io_status_set(const char *opt, uint32_t value, int ex)
 	cur_status[s] = (char)x;
 	if (e != s) cur_status[e] = (char)(x >> 8);
 
+	kiosk_picture_status(cur_status);
 	if (!is_st())
 	{
 		uint32_t ext = minimig_core_extcfg();

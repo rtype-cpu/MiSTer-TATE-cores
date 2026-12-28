@@ -18,6 +18,26 @@ index ad70709..01c7053 100644
  	spi_uio_cmd8(UIO_AUDVOL, vol);
  }
  
+diff --git a/fpga_io.cpp b/fpga_io.cpp
+index 34a0bd8..91ecf33 100644
+--- a/fpga_io.cpp
++++ b/fpga_io.cpp
+@@ -17,6 +17,7 @@
+ #include "shmem.h"
+ #include "offload.h"
+ #include "ide.h"
++#include "kiosk_picture.h"
+ 
+ #include "fpga_base_addr_ac5.h"
+ #include "fpga_manager.h"
+@@ -637,6 +638,7 @@ char *getappname()
+ 
+ void app_restart(const char *path, const char *xml, const char *exe)
+ {
++	kiosk_picture_show(path);
+ 	ide_flush();
+ 	sync();
+ 	fpga_core_reset(1);
 diff --git a/input.cpp b/input.cpp
 index 0965a6a..a2bd25c 100644
 --- a/input.cpp
@@ -111,10 +131,10 @@ index 0965a6a..a2bd25c 100644
  						char *p = cmd + 10;
 diff --git a/kiosk.cpp b/kiosk.cpp
 new file mode 100644
-index 0000000..44923a5
+index 0000000..28f9ef4
 --- /dev/null
 +++ b/kiosk.cpp
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,307 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -133,6 +153,7 @@ index 0000000..44923a5
 +#include "kiosk_turned.h"
 +#include "kiosk_input.h"
 +#include "kiosk_flip.h"
++#include "kiosk_picture.h"
 +
 +#define HOLD_SHOW_MS  2000
 +#define HOLD_EXIT_MS  5000
@@ -217,6 +238,7 @@ index 0000000..44923a5
 +void kiosk_fb(bool enable)
 +{
 +	note_screens();
++	kiosk_picture_release();
 +	if (is_menu()) video_fb_enable(enable);
 +}
 +
@@ -341,6 +363,7 @@ index 0000000..44923a5
 +
 +static void load_core(const char *path)
 +{
++	kiosk_picture_prepare(false);
 +	if (isXmlName(path)) xml_load(path);
 +	else fpga_load_rbf(path);
 +}
@@ -378,6 +401,7 @@ index 0000000..44923a5
 +{
 +	static int last_cells = -1;
 +	note_screens();
++	kiosk_picture_poll();
 +	kiosk_input_poll();
 +	check_still_turned();
 +	if (next_core[0])
@@ -410,6 +434,7 @@ index 0000000..44923a5
 +	if (CheckTimer(hold_exit))
 +	{
 +		hold_dev = -1;
++		kiosk_picture_prepare(true);
 +		fpga_load_rbf(NULL);
 +		return;
 +	}
@@ -749,6 +774,176 @@ index 0000000..8194d5c
 +bool kiosk_input_used();
 +
 +#endif
+diff --git a/kiosk_picture.cpp b/kiosk_picture.cpp
+new file mode 100644
+index 0000000..5c87342
+--- /dev/null
++++ b/kiosk_picture.cpp
+@@ -0,0 +1,134 @@
++#include <stdio.h>
++#include <string.h>
++#include <strings.h>
++#include <unistd.h>
++#include "hardware.h"
++#include "fpga_io.h"
++#include "spi.h"
++#include "user_io.h"
++#include "video.h"
++#include "cfg.h"
++#include "kiosk.h"
++#include "kiosk_picture.h"
++
++#define SHOWN_FILE  "/tmp/kiosk_picture_shown"             // from the old program to the new one: the picture is on
++#define MODE_FILE   "/sys/module/MiSTer_fb/parameters/mode" // writing it clears the framebuffer
++#define PICTURE     0x22001000      // after the 32 MB for the cores and the 4 KB for the palette
++#define FORMAT      0x8016          // on, 32 bits, red first
++#define LIST_MS     20000           // the game list isn't coming
++
++struct note_t { int width, height, switches, pal; };
++
++static bool same_mode(int width, int height)
++{
++	unsigned format = 0, rb = 0, stride = 0;
++	int w = 0, h = 0;
++	FILE *f = fopen(MODE_FILE, "r");
++	if (!f) return false;
++	int count = fscanf(f, "%u %u %d %d %u", &format, &rb, &w, &h, &stride);
++	fclose(f);
++	return count == 5 && format == 8888 && rb == 1 && w == width && h == height && stride == (unsigned)width * 4;
++}
++
++static bool read_note(note_t *note)
++{
++	FILE *f = fopen(KIOSK_PICTURE_FILE, "r");
++	if (!f) return false;
++	int count = fscanf(f, "%d %d %d %d", &note->width, &note->height, &note->switches, &note->pal);
++	fclose(f);
++	return count == 4;
++}
++
++static void write_note(int width, int height)
++{
++	// What the analog output needs before the picture. Never CONF_VGA_SCALER: until the new program has set the scaler up,
++	// it runs at a size of its own, which isn't 15 kHz.
++	int switches = 0;
++	if (cfg.vga_sog) switches |= CONF_VGA_SOG;
++	if (cfg.csync) switches |= CONF_CSYNC;
++	if (cfg.vga_mode_int == 1) switches |= CONF_YPBPR;
++	if (cfg.forced_scandoubler) switches |= CONF_FORCED_SCANDOUBLER;
++	FILE *f = fopen(KIOSK_PICTURE_FILE ".new", "w");
++	if (!f) return;
++	bool written = fprintf(f, "%d %d %d %d\n", width, height, switches, cfg.menu_pal ? 1 : 0) > 0;
++	if (!fclose(f) && written) rename(KIOSK_PICTURE_FILE ".new", KIOSK_PICTURE_FILE);
++}
++
++bool kiosk_picture_size(int width, int height)
++{
++	if (is_menu()) write_note(width, height);
++	return kiosk_locked() && same_mode(width, height);
++}
++
++void kiosk_picture_prepare(bool menu)
++{
++	sync();
++	note_t note;
++	if (!menu || !kiosk_locked() || !read_note(&note) || same_mode(note.width, note.height)) return;
++	// The game had another size. What is in memory doesn't fit, so black it is.
++	FILE *f = fopen(MODE_FILE, "w");
++	if (!f) return;
++	fprintf(f, "8888 1 %d %d %d\n", note.width, note.height, note.width * 4);
++	fclose(f);
++}
++
++void kiosk_picture_show(const char *core)
++{
++	note_t note;
++	if (strcasecmp(core, "menu.rbf") || !kiosk_locked() || !is_fpga_ready(1)) return;
++	if (!read_note(&note) || !same_mode(note.width, note.height)) return;
++
++	if (note.switches) spi_uio_cmd16(UIO_BUT_SW, note.switches);
++	spi_uio_cmd_cont(UIO_SET_FBUF);
++	spi_w(FORMAT);
++	spi_w((uint16_t)PICTURE);
++	spi_w(PICTURE >> 16);
++	spi_w(note.width);
++	spi_w(note.height);
++	for (int i = 0; i < 4; i++) spi_w(0);        // its place on an HDMI screen: known once the new program has read the settings
++	spi_w(note.width * 4);
++	DisableIO();
++	spi_uio_cmd_cont(UIO_SET_STATUS2);
++	spi_w(1 | note.pal << 4 | 0xB << 5);         // in reset, 50 Hz, framebuffer
++	for (int i = 1; i < 8; i++) spi_w(0);
++	DisableIO();
++
++	FILE *f = fopen(SHOWN_FILE, "w");
++	if (f) fclose(f);
++}
++
++static bool held = false;
++static unsigned long held_end = 0;
++
++bool kiosk_picture_held()
++{
++	static bool asked = false;
++	if (!asked)
++	{
++		asked = true;
++		held = !unlink(SHOWN_FILE);
++		if (held) held_end = GetTimer(LIST_MS);
++	}
++	return held;
++}
++
++void kiosk_picture_status(char *status)
++{
++	static note_t note = {};
++	static bool have_note = false;
++	if (!kiosk_picture_held()) return;
++	if (!have_note) have_note = read_note(&note);
++	// The settings are read a little later than the first status is sent. main= is always among them: it names this program.
++	int pal = cfg.main[0] ? cfg.menu_pal : note.pal;
++	status[0] = (status[0] & ~0xF0) | (pal ? 0x10 : 0) | 0x60;
++	status[1] |= 1;
++}
++
++void kiosk_picture_release() { held = false; }
++
++void kiosk_picture_poll()
++{
++	if (!kiosk_picture_held() || (kiosk_locked() && !CheckTimer(held_end))) return;
++	kiosk_picture_release();
++	video_fb_enable(0);
++}
+diff --git a/kiosk_picture.h b/kiosk_picture.h
+new file mode 100644
+index 0000000..a93871b
+--- /dev/null
++++ b/kiosk_picture.h
+@@ -0,0 +1,24 @@
++#ifndef KIOSK_PICTURE_H
++#define KIOSK_PICTURE_H
++
++// The menu core draws noise until this program tells it to show the Linux framebuffer. After a game that took until the program
++// had started again and the game list had asked for the picture. With this the framebuffer shows from the moment the menu core
++// runs: it holds what the game list drew there while the game was on, or black.
++
++// The size of the framebuffer in the menu core. The game list may draw behind a game once this file is there.
++#define KIOSK_PICTURE_FILE "/tmp/kiosk_picture"
++
++// Before a core is loaded: what has to be on the card is written now, not while the new core waits for this program.
++void kiosk_picture_prepare(bool menu);
++// The program is about to start again for this core, which has just been loaded.
++void kiosk_picture_show(const char *core);
++// True from the start of the program in the menu core until the game list takes the screen.
++bool kiosk_picture_held();
++// The status bits that go to the core: the picture stays on while it is held.
++void kiosk_picture_status(char *status);
++// The size this program wants for the framebuffer. True when it has it already: setting it again would clear the picture.
++bool kiosk_picture_size(int width, int height);
++void kiosk_picture_release();
++void kiosk_picture_poll();
++
++#endif
 diff --git a/kiosk_turned.cpp b/kiosk_turned.cpp
 new file mode 100644
 index 0000000..a204db4
@@ -879,7 +1074,7 @@ index 0000000..0168a74
 +
 +#endif
 diff --git a/menu.cpp b/menu.cpp
-index c7efa57..a6ca7cb 100644
+index c7efa57..f030cd5 100644
 --- a/menu.cpp
 +++ b/menu.cpp
 @@ -50,6 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
@@ -941,6 +1136,14 @@ index c7efa57..a6ca7cb 100644
  	if (menustate <= MENU_INFO)
  	{
  		OSD_PrintInfo(message, &width, &height, frame);
+@@ -9610,6 +9625,6 @@ void ProgressMessage(const char* title, const char* text, int current, int max)
+ 		for (int i = 0; i <= new_progress; i++) buf[i] = (i < new_progress) ? 0x7F : c;
+ 		buf[PROGRESS_CNT] = 0;
+ 
+-		InfoMessage(progress_buf, 2000, title);
++		if (!kiosk_locked()) InfoMessage(progress_buf, 2000, title);
+ 	}
+ }
 diff --git a/support/arcade/mra_loader.cpp b/support/arcade/mra_loader.cpp
 index 8546db9..8507d0c 100644
 --- a/support/arcade/mra_loader.cpp
@@ -967,19 +1170,28 @@ index ad5c0ff..0ee2022 100644
  
  mgl_struct* mgl_parse(const char *xml);
 diff --git a/user_io.cpp b/user_io.cpp
-index 59a79a2..cd3584d 100644
+index 59a79a2..0f8fb62 100644
 --- a/user_io.cpp
 +++ b/user_io.cpp
-@@ -42,6 +42,8 @@
+@@ -42,6 +42,9 @@
  #include "frame_timer.h"
  #include "scaler.h"
  #include "support.h"
 +#include "kiosk.h"
 +#include "kiosk_flip.h"
++#include "kiosk_picture.h"
  
  sd_service_t sd_service = nullptr;
  void (*core_poll)() = nullptr;
-@@ -375,7 +377,10 @@ void user_io_status_set(const char *opt, uint32_t value, int ex)
+@@ -364,6 +367,7 @@ void user_io_status_set(const char *opt, uint32_t value, int ex)
+ 	cur_status[s] = (char)x;
+ 	if (e != s) cur_status[e] = (char)(x >> 8);
+ 
++	kiosk_picture_status(cur_status);
+ 	if (!is_st())
+ 	{
+ 		uint32_t ext = minimig_core_extcfg();
+@@ -375,7 +379,10 @@ void user_io_status_set(const char *opt, uint32_t value, int ex)
  
  int user_io_status_save(const char *filename)
  {
@@ -991,7 +1203,7 @@ index 59a79a2..cd3584d 100644
  }
  
  void user_io_status_reset()
-@@ -1487,7 +1492,9 @@ void user_io_init(const char *path, const char *xml)
+@@ -1487,7 +1494,9 @@ void user_io_init(const char *path, const char *xml)
  				}
  
  				if (xml && isXmlName(xml) == 2) mgl_apply_options(config_found);
@@ -1002,10 +1214,18 @@ index 59a79a2..cd3584d 100644
  
  			name = user_io_create_config_name();
 diff --git a/video.cpp b/video.cpp
-index 4ab0228..f746e2b 100644
+index 4ab0228..cf4edc0 100644
 --- a/video.cpp
 +++ b/video.cpp
-@@ -1965,6 +1965,13 @@ static bool read_edid_segment(uint8_t segment, uint8_t *buf)
+@@ -28,6 +28,7 @@
+ #include "profiling.h"
+ #include "offload.h"
+ #include "hdmi_cec.h"
++#include "kiosk_picture.h"
+ 
+ #include "support.h"
+ #include "support/arcade/mra_loader.h"
+@@ -1965,6 +1966,13 @@ static bool read_edid_segment(uint8_t segment, uint8_t *buf)
  	return false;
  }
  
@@ -1019,7 +1239,7 @@ index 4ab0228..f746e2b 100644
  static int read_edid(bool force = false)
  {
  	if (force) edid_audio = EDID_STALE;
-@@ -1981,7 +1988,8 @@ static int read_edid(bool force = false)
+@@ -1981,7 +1989,8 @@ static int read_edid(bool force = false)
  	{
  		//Test if adv7513 senses hdmi clock. If not, don't bother with the edid query
  		int hpd_state = i2c_smbus_read_byte_data(hdmi_main_fd, 0x42);
@@ -1029,6 +1249,36 @@ index 4ab0228..f746e2b 100644
  		{
  			raw_edid_mfg_id_valid = false;
  			return 0;
+@@ -2525,7 +2534,7 @@ static void fb_init()
+ 			printf("Unable to mmap FB!\n");
+ 		}
+ 	}
+-	spi_uio_cmd16(UIO_SET_FBUF, 0);
++	if (!kiosk_picture_held()) spi_uio_cmd16(UIO_SET_FBUF, 0);
+ }
+ 
+ // Structure to hold DAC configuration
+@@ -3637,6 +3646,7 @@ static void fb_write_module_params()
+ 	int width = con_width;
+ 	int height = con_height;
+ 	int font = !con_crt ? 0 : (height < 400) ? 8 : 16;
++	if (kiosk_picture_size(width, height)) return;
+ 
+ 	offload_add_work([=]
+ 	{
+@@ -3660,6 +3670,12 @@ void video_fb_enable(int enable, int n)
+ {
+ 	PROFILE_FUNCTION();
+ 
++	if (kiosk_picture_held())
++	{
++		enable = 1;
++		n = 0;
++	}
++
+ 	if (fb_base)
+ 	{
+ 		int res = spi_uio_cmd_cont(UIO_SET_FBUF);
 diff --git a/video.h b/video.h
 index b41f92b..fb31ecb 100644
 --- a/video.h

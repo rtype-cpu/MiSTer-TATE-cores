@@ -1,0 +1,24 @@
+#ifndef KIOSK_PICTURE_H
+#define KIOSK_PICTURE_H
+
+// The menu core draws noise until this program tells it to show the Linux framebuffer. After a game that took until the program
+// had started again and the game list had asked for the picture. With this the framebuffer shows from the moment the menu core
+// runs: it holds what the game list drew there while the game was on, or black.
+
+// The size of the framebuffer in the menu core. The game list may draw behind a game once this file is there.
+#define KIOSK_PICTURE_FILE "/tmp/kiosk_picture"
+
+// Before a core is loaded: what has to be on the card is written now, not while the new core waits for this program.
+void kiosk_picture_prepare(bool menu);
+// The program is about to start again for this core, which has just been loaded.
+void kiosk_picture_show(const char *core);
+// True from the start of the program in the menu core until the game list takes the screen.
+bool kiosk_picture_held();
+// The status bits that go to the core: the picture stays on while it is held.
+void kiosk_picture_status(char *status);
+// The size this program wants for the framebuffer. True when it has it already: setting it again would clear the picture.
+bool kiosk_picture_size(int width, int height);
+void kiosk_picture_release();
+void kiosk_picture_poll();
+
+#endif
