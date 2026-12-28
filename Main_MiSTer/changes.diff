@@ -777,10 +777,10 @@ index 0000000..8194d5c
 +#endif
 diff --git a/kiosk_picture.cpp b/kiosk_picture.cpp
 new file mode 100644
-index 0000000..af1620d
+index 0000000..0fc97da
 --- /dev/null
 +++ b/kiosk_picture.cpp
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,362 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <strings.h>
@@ -796,6 +796,8 @@ index 0000000..af1620d
 +#include "kiosk_picture.h"
 +
 +#define SHOWN_FILE  "/tmp/kiosk_picture_shown"             // from the old program to the new one: the picture is on
++#define WRONG_FILE  "/tmp/kiosk_wrong_rate"                // a CRT's page once wasn't at 15 kHz: none any more until a restart
++#define RATES_FILE  "/tmp/kiosk_rates"                     // when it is there, each page on a CRT adds what was measured
 +#define MODE_FILE   "/sys/module/MiSTer_fb/parameters/mode" // writing it clears the framebuffer
 +#define PICTURE     0x22001000      // after the 32 MB for the cores and the 4 KB for the palette
 +#define FORMAT      0x8016          // on, 32 bits, red first
@@ -939,6 +941,7 @@ index 0000000..af1620d
 +static enum { UNKNOWN, WAITING, SHOWN, HOLDING, OFF } loading = UNKNOWN;
 +static bool other_mode = false;
 +static bool ended = false;
++static uint32_t lowest = 0, highest = 0, readings = 0;
 +
 +static bool loading_asked(bool *crt, bool *page, bool *much)
 +{
@@ -948,7 +951,7 @@ index 0000000..af1620d
 +	bool asked = fscanf(f, "%15s %15s", screen, size) >= 1 && kiosk_locked() && !is_menu();
 +	fclose(f);
 +	*crt = !strcmp(screen, "crt");
-+	*page = *crt || !strcmp(screen, "hdmi");
++	*page = (*crt && access(WRONG_FILE, F_OK)) || !strcmp(screen, "hdmi");
 +	*much = !strcmp(size, "large");
 +	return asked;
 +}
@@ -961,6 +964,9 @@ index 0000000..af1620d
 +	if (!fclose(f) && written) rename(KIOSK_LOADING_FILE ".new", KIOSK_LOADING_FILE);
 +}
 +
++static uint32_t rate_of(uint32_t time, int lines) { return time ? (uint32_t)(lines * 100000000LL / time) : 0; }
++static bool is_15khz(uint32_t hz) { return hz >= 15600 && hz <= 15900; }
++
 +// The core starts the scaler's new pixel clock only after the next command with the switches, so they are sent once before the
 +// analog output changes over. Until then the new lines run at the old clock, which is far from 15 kHz.
 +static bool at_15khz(int lines, uint32_t before)
@@ -972,9 +978,8 @@ index 0000000..af1620d
 +	{
 +		usleep(5000);
 +		uint32_t time = video_scaler_time();
-+		uint32_t hz = time ? (uint32_t)(lines * 100000000LL / time) : 0;
 +		if (time != before) changed = true;
-+		if (!changed || hz < 15600 || hz > 15900) steady = 0;
++		if (!changed || !is_15khz(rate_of(time, lines))) steady = 0;
 +		else if (!steady) steady = GetTimer(STEADY_MS);
 +		else if (CheckTimer(steady)) return true;
 +	}
@@ -1015,6 +1020,39 @@ index 0000000..af1620d
 +	return true;
 +}
 +
++static void page_off()
++{
++	if (other_mode) set_vga_fb(0);
++	spi_uio_cmd16(UIO_SET_FBUF, 0);
++	if (other_mode) mode_back();
++	if (!other_mode || !readings) return;
++	printf("Loading page: %u to %u Hz, %u readings.\n", lowest, highest, readings);
++	FILE *f = access(RATES_FILE, F_OK) ? NULL : fopen(RATES_FILE, "a");
++	if (!f) return;
++	fprintf(f, "%u %u %u\n", lowest, highest, readings);
++	fclose(f);
++}
++
++// Looks at the rate for as long as a CRT has the page, and takes the page away should it ever be wrong.
++static bool page_right()
++{
++	if (!other_mode) return true;
++	note_t note;
++	uint32_t hz = read_note(&note) ? rate_of(video_scaler_time(), note.height == 288 ? 312 : 262) : 0;
++	if (!readings++ || hz < lowest) lowest = hz;
++	if (hz > highest) highest = hz;
++	if (is_15khz(hz)) return true;
++	page_off();
++	loading = OFF;
++	FILE *f = fopen(WRONG_FILE, "w");
++	if (f)
++	{
++		fprintf(f, "%u\n", hz);
++		fclose(f);
++	}
++	return false;
++}
++
 +void kiosk_loading(const char *title, int current, int max)
 +{
 +	static bool crt = false;
@@ -1030,6 +1068,12 @@ index 0000000..af1620d
 +		if (loading == WAITING && much) loading = loading_show(crt) ? SHOWN : OFF;
 +	}
 +	if (!asked || ended) return;
++	static unsigned long look = 0;
++	if (loading == SHOWN && CheckTimer(look))
++	{
++		look = GetTimer(LOOK_MS);
++		page_right();
++	}
 +	if (max <= 0 || !title)
 +	{
 +		start = GetTimer(0);
@@ -1050,12 +1094,7 @@ index 0000000..af1620d
 +
 +static void loading_finish()
 +{
-+	if (loading == HOLDING)
-+	{
-+		if (other_mode) set_vga_fb(0);
-+		spi_uio_cmd16(UIO_SET_FBUF, 0);
-+		if (other_mode) mode_back();
-+	}
++	if (loading == HOLDING) page_off();
 +	loading = OFF;
 +	unlink(KIOSK_LOADING_FILE);
 +}
@@ -1102,7 +1141,7 @@ index 0000000..af1620d
 +	}
 +	if (loading != HOLDING || !CheckTimer(look)) return;
 +	look = GetTimer(LOOK_MS);
-+	if (leave || !kiosk_locked() || CheckTimer(end) || game_draws()) loading_finish();
++	if (!page_right() || leave || !kiosk_locked() || CheckTimer(end) || game_draws()) loading_finish();
 +}
 diff --git a/kiosk_picture.h b/kiosk_picture.h
 new file mode 100644
