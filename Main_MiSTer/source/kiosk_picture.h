@@ -21,4 +21,13 @@ bool kiosk_picture_size(int width, int height);
 void kiosk_picture_release();
 void kiosk_picture_poll();
 
+// The game list's page while the ROMs are copied. The list writes "crt" or "hdmi" here before it starts a game; the new program
+// writes the percentage in its place while the picture shows, and removes the file once the game runs.
+#define KIOSK_LOADING_FILE "/tmp/kiosk_loading"
+
+// From ProgressMessage. Shows the picture unless the rest won't take long enough to be worth it.
+void kiosk_loading(int current, int max);
+// The game runs. Only the first call after the program has started counts.
+void kiosk_loading_end();
+
 #endif

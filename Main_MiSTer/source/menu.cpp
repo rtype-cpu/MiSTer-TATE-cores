@@ -51,6 +51,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "hardware.h"
 #include "menu.h"
 #include "kiosk.h"
+#include "kiosk_picture.h"
 #include "user_io.h"
 #include "debug.h"
 #include "fpga_io.h"
@@ -9600,6 +9601,7 @@ static void progress_boxes(char *out, int boxes, int value, int max)
 void ProgressMessage(const char* title, const char* text, int current, int max)
 {
 	static int progress;
+	kiosk_loading(current, max);
 	if (!current && !max)
 	{
 		progress = -1;

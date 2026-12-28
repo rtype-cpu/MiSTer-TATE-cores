@@ -16,6 +16,11 @@
 #define PICTURE     0x22001000      // after the 32 MB for the cores and the 4 KB for the palette
 #define FORMAT      0x8016          // on, 32 bits, red first
 #define LIST_MS     20000           // the game list isn't coming
+#define LOADING_MS  200             // before that, how long the ROMs will take is a guess
+#define LEFT_MS     800             // a picture for less than that would only flash
+#define PLL_MS      50
+#define MODE_60HZ   "640,30,60,70,240,4,4,14,12587"        // both 15.73 kHz
+#define MODE_50HZ   "640,30,60,70,288,6,4,14,12587"
 
 struct note_t { int width, height, switches, pal; };
 
@@ -72,6 +77,22 @@ void kiosk_picture_prepare(bool menu)
 	fclose(f);
 }
 
+static void send_place(const note_t &note, int width, int height)
+{
+	spi_uio_cmd_cont(UIO_SET_FBUF);
+	spi_w(FORMAT);
+	spi_w((uint16_t)PICTURE);
+	spi_w(PICTURE >> 16);
+	spi_w(note.width);
+	spi_w(note.height);
+	spi_w(0);
+	spi_w(width - 1);
+	spi_w(0);
+	spi_w(height - 1);
+	spi_w(note.width * 4);
+	DisableIO();
+}
+
 void kiosk_picture_show(const char *core)
 {
 	note_t note;
@@ -79,15 +100,7 @@ void kiosk_picture_show(const char *core)
 	if (!read_note(&note) || !same_mode(note.width, note.height)) return;
 
 	if (note.switches) spi_uio_cmd16(UIO_BUT_SW, note.switches);
-	spi_uio_cmd_cont(UIO_SET_FBUF);
-	spi_w(FORMAT);
-	spi_w((uint16_t)PICTURE);
-	spi_w(PICTURE >> 16);
-	spi_w(note.width);
-	spi_w(note.height);
-	for (int i = 0; i < 4; i++) spi_w(0);        // its place on an HDMI screen: known once the new program has read the settings
-	spi_w(note.width * 4);
-	DisableIO();
+	send_place(note, 1, 1);                      // its place on an HDMI screen: known once the new program has read the settings
 	spi_uio_cmd_cont(UIO_SET_STATUS2);
 	spi_w(1 | note.pal << 4 | 0xB << 5);         // in reset, 50 Hz, framebuffer
 	for (int i = 1; i < 8; i++) spi_w(0);
@@ -131,4 +144,90 @@ void kiosk_picture_poll()
 	if (!kiosk_picture_held() || (kiosk_locked() && !CheckTimer(held_end))) return;
 	kiosk_picture_release();
 	video_fb_enable(0);
+}
+
+static enum { UNKNOWN, WAITING, SHOWN, OFF } loading = UNKNOWN;
+static bool other_mode = false;
+
+static bool loading_wanted(bool *crt)
+{
+	char screen[16] = {};
+	FILE *f = fopen(KIOSK_LOADING_FILE, "r");
+	if (!f) return false;
+	bool wanted = fscanf(f, "%15s", screen) == 1 && kiosk_locked() && !is_menu();
+	fclose(f);
+	*crt = !strcmp(screen, "crt");
+	return wanted;
+}
+
+static void loading_note(int percent)
+{
+	FILE *f = fopen(KIOSK_LOADING_FILE ".new", "w");
+	if (!f) return;
+	bool written = fprintf(f, "%d\n", percent) > 0;
+	if (!fclose(f) && written) rename(KIOSK_LOADING_FILE ".new", KIOSK_LOADING_FILE);
+}
+
+// A CRT gets the picture by way of the scaler, which has to run at 15 kHz before it reaches the analog output. An HDMI screen on
+// the same MiSTer would follow into that mode, so then the CRT stays black.
+static bool loading_show(bool crt)
+{
+	note_t note;
+	if (!read_note(&note) || !same_mode(note.width, note.height)) return false;
+	other_mode = crt && !cfg.vga_scaler;
+	if (other_mode)
+	{
+		bool pal = note.height == 288;
+		if (video_is_direct() || cfg.forced_scandoubler || cfg.fb_terminal != 2 || video_hdmi_answers()) return false;
+		if (note.width != 640 || (note.height != 240 && !pal)) return false;
+		video_set_for_now(pal ? MODE_50HZ : MODE_60HZ);
+		usleep(PLL_MS * 1000);
+	}
+	int width, height;
+	video_get_size(&width, &height);
+	send_place(note, width, height);
+	if (other_mode) set_vga_fb(1);
+	return true;
+}
+
+void kiosk_loading(int current, int max)
+{
+	static bool crt = false;
+	static unsigned long start = 0;
+	static int noted = -1;
+	if (loading == OFF || max <= 0) return;
+	if (loading == UNKNOWN)
+	{
+		loading = loading_wanted(&crt) ? WAITING : OFF;
+		start = GetTimer(0);
+		return;
+	}
+	int percent = (int)((int64_t)current * 100 / max);
+	if (percent > 100) percent = 100;
+	if (loading == WAITING)
+	{
+		unsigned long passed = GetTimer(0) - start;
+		if (percent <= 0 || passed < LOADING_MS || passed * (100 - percent) < (unsigned long)LEFT_MS * percent) return;
+		loading = loading_show(crt) ? SHOWN : OFF;
+	}
+	if (loading == SHOWN && percent > noted)
+	{
+		noted = percent;
+		loading_note(percent);
+	}
+}
+
+void kiosk_loading_end()
+{
+	static bool ended = false;
+	if (ended) return;
+	ended = true;
+	if (loading == SHOWN)
+	{
+		if (other_mode) set_vga_fb(0);
+		spi_uio_cmd16(UIO_SET_FBUF, 0);
+		if (other_mode) video_set_for_now(NULL);
+	}
+	loading = OFF;
+	unlink(KIOSK_LOADING_FILE);
 }

@@ -75,6 +75,8 @@ void video_menu_bg(int n, int idle = 0);
 int video_bg_has_picture();
 int video_chvt(int num);
 void video_cmd(char *cmd);
+void video_set_for_now(const char *mode);        // a modeline until the call with NULL
+void video_get_size(int *width, int *height);
 void video_mode_cmd(char *cmd);
 
 void video_core_description(char *str, size_t len);

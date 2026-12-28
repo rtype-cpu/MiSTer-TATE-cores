@@ -4526,6 +4526,25 @@ void video_cmd(char *cmd)
 	}
 }
 
+void video_set_for_now(const char *mode)
+{
+	static vmode_custom_t before;
+	vmode_custom_t v = {};
+	char work[64];
+	if (!mode) video_set_mode(&before, 0);
+	else if (parse_custom_video_mode(strcpyz(work, mode), &v) == -2)
+	{
+		before = v_cur;
+		video_set_mode(&v, v.Fpix);
+	}
+}
+
+void video_get_size(int *width, int *height)
+{
+	*width = v_cur.item[1];
+	*height = v_cur.item[5];
+}
+
 void video_mode_cmd(char *cmd)
 {
 	vmode_custom_t v = {};

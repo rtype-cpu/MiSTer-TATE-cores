@@ -264,6 +264,7 @@ void kiosk_poll()
 {
 	static int last_cells = -1;
 	note_screens();
+	kiosk_loading_end();
 	kiosk_picture_poll();
 	kiosk_input_poll();
 	check_still_turned();

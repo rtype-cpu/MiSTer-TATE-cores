@@ -131,10 +131,10 @@ index 0965a6a..a2bd25c 100644
  						char *p = cmd + 10;
 diff --git a/kiosk.cpp b/kiosk.cpp
 new file mode 100644
-index 0000000..28f9ef4
+index 0000000..383aa7e
 --- /dev/null
 +++ b/kiosk.cpp
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,308 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -401,6 +401,7 @@ index 0000000..28f9ef4
 +{
 +	static int last_cells = -1;
 +	note_screens();
++	kiosk_loading_end();
 +	kiosk_picture_poll();
 +	kiosk_input_poll();
 +	check_still_turned();
@@ -776,10 +777,10 @@ index 0000000..8194d5c
 +#endif
 diff --git a/kiosk_picture.cpp b/kiosk_picture.cpp
 new file mode 100644
-index 0000000..5c87342
+index 0000000..ce59d7b
 --- /dev/null
 +++ b/kiosk_picture.cpp
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,233 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <strings.h>
@@ -798,6 +799,11 @@ index 0000000..5c87342
 +#define PICTURE     0x22001000      // after the 32 MB for the cores and the 4 KB for the palette
 +#define FORMAT      0x8016          // on, 32 bits, red first
 +#define LIST_MS     20000           // the game list isn't coming
++#define LOADING_MS  200             // before that, how long the ROMs will take is a guess
++#define LEFT_MS     800             // a picture for less than that would only flash
++#define PLL_MS      50
++#define MODE_60HZ   "640,30,60,70,240,4,4,14,12587"        // both 15.73 kHz
++#define MODE_50HZ   "640,30,60,70,288,6,4,14,12587"
 +
 +struct note_t { int width, height, switches, pal; };
 +
@@ -854,6 +860,22 @@ index 0000000..5c87342
 +	fclose(f);
 +}
 +
++static void send_place(const note_t &note, int width, int height)
++{
++	spi_uio_cmd_cont(UIO_SET_FBUF);
++	spi_w(FORMAT);
++	spi_w((uint16_t)PICTURE);
++	spi_w(PICTURE >> 16);
++	spi_w(note.width);
++	spi_w(note.height);
++	spi_w(0);
++	spi_w(width - 1);
++	spi_w(0);
++	spi_w(height - 1);
++	spi_w(note.width * 4);
++	DisableIO();
++}
++
 +void kiosk_picture_show(const char *core)
 +{
 +	note_t note;
@@ -861,15 +883,7 @@ index 0000000..5c87342
 +	if (!read_note(&note) || !same_mode(note.width, note.height)) return;
 +
 +	if (note.switches) spi_uio_cmd16(UIO_BUT_SW, note.switches);
-+	spi_uio_cmd_cont(UIO_SET_FBUF);
-+	spi_w(FORMAT);
-+	spi_w((uint16_t)PICTURE);
-+	spi_w(PICTURE >> 16);
-+	spi_w(note.width);
-+	spi_w(note.height);
-+	for (int i = 0; i < 4; i++) spi_w(0);        // its place on an HDMI screen: known once the new program has read the settings
-+	spi_w(note.width * 4);
-+	DisableIO();
++	send_place(note, 1, 1);                      // its place on an HDMI screen: known once the new program has read the settings
 +	spi_uio_cmd_cont(UIO_SET_STATUS2);
 +	spi_w(1 | note.pal << 4 | 0xB << 5);         // in reset, 50 Hz, framebuffer
 +	for (int i = 1; i < 8; i++) spi_w(0);
@@ -914,12 +928,98 @@ index 0000000..5c87342
 +	kiosk_picture_release();
 +	video_fb_enable(0);
 +}
++
++static enum { UNKNOWN, WAITING, SHOWN, OFF } loading = UNKNOWN;
++static bool other_mode = false;
++
++static bool loading_wanted(bool *crt)
++{
++	char screen[16] = {};
++	FILE *f = fopen(KIOSK_LOADING_FILE, "r");
++	if (!f) return false;
++	bool wanted = fscanf(f, "%15s", screen) == 1 && kiosk_locked() && !is_menu();
++	fclose(f);
++	*crt = !strcmp(screen, "crt");
++	return wanted;
++}
++
++static void loading_note(int percent)
++{
++	FILE *f = fopen(KIOSK_LOADING_FILE ".new", "w");
++	if (!f) return;
++	bool written = fprintf(f, "%d\n", percent) > 0;
++	if (!fclose(f) && written) rename(KIOSK_LOADING_FILE ".new", KIOSK_LOADING_FILE);
++}
++
++// A CRT gets the picture by way of the scaler, which has to run at 15 kHz before it reaches the analog output. An HDMI screen on
++// the same MiSTer would follow into that mode, so then the CRT stays black.
++static bool loading_show(bool crt)
++{
++	note_t note;
++	if (!read_note(&note) || !same_mode(note.width, note.height)) return false;
++	other_mode = crt && !cfg.vga_scaler;
++	if (other_mode)
++	{
++		bool pal = note.height == 288;
++		if (video_is_direct() || cfg.forced_scandoubler || cfg.fb_terminal != 2 || video_hdmi_answers()) return false;
++		if (note.width != 640 || (note.height != 240 && !pal)) return false;
++		video_set_for_now(pal ? MODE_50HZ : MODE_60HZ);
++		usleep(PLL_MS * 1000);
++	}
++	int width, height;
++	video_get_size(&width, &height);
++	send_place(note, width, height);
++	if (other_mode) set_vga_fb(1);
++	return true;
++}
++
++void kiosk_loading(int current, int max)
++{
++	static bool crt = false;
++	static unsigned long start = 0;
++	static int noted = -1;
++	if (loading == OFF || max <= 0) return;
++	if (loading == UNKNOWN)
++	{
++		loading = loading_wanted(&crt) ? WAITING : OFF;
++		start = GetTimer(0);
++		return;
++	}
++	int percent = (int)((int64_t)current * 100 / max);
++	if (percent > 100) percent = 100;
++	if (loading == WAITING)
++	{
++		unsigned long passed = GetTimer(0) - start;
++		if (percent <= 0 || passed < LOADING_MS || passed * (100 - percent) < (unsigned long)LEFT_MS * percent) return;
++		loading = loading_show(crt) ? SHOWN : OFF;
++	}
++	if (loading == SHOWN && percent > noted)
++	{
++		noted = percent;
++		loading_note(percent);
++	}
++}
++
++void kiosk_loading_end()
++{
++	static bool ended = false;
++	if (ended) return;
++	ended = true;
++	if (loading == SHOWN)
++	{
++		if (other_mode) set_vga_fb(0);
++		spi_uio_cmd16(UIO_SET_FBUF, 0);
++		if (other_mode) video_set_for_now(NULL);
++	}
++	loading = OFF;
++	unlink(KIOSK_LOADING_FILE);
++}
 diff --git a/kiosk_picture.h b/kiosk_picture.h
 new file mode 100644
-index 0000000..a93871b
+index 0000000..fb7743b
 --- /dev/null
 +++ b/kiosk_picture.h
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,33 @@
 +#ifndef KIOSK_PICTURE_H
 +#define KIOSK_PICTURE_H
 +
@@ -942,6 +1042,15 @@ index 0000000..a93871b
 +bool kiosk_picture_size(int width, int height);
 +void kiosk_picture_release();
 +void kiosk_picture_poll();
++
++// The game list's page while the ROMs are copied. The list writes "crt" or "hdmi" here before it starts a game; the new program
++// writes the percentage in its place while the picture shows, and removes the file once the game runs.
++#define KIOSK_LOADING_FILE "/tmp/kiosk_loading"
++
++// From ProgressMessage. Shows the picture unless the rest won't take long enough to be worth it.
++void kiosk_loading(int current, int max);
++// The game runs. Only the first call after the program has started counts.
++void kiosk_loading_end();
 +
 +#endif
 diff --git a/kiosk_turned.cpp b/kiosk_turned.cpp
@@ -1074,18 +1183,19 @@ index 0000000..0168a74
 +
 +#endif
 diff --git a/menu.cpp b/menu.cpp
-index c7efa57..f030cd5 100644
+index c7efa57..004aaaa 100644
 --- a/menu.cpp
 +++ b/menu.cpp
-@@ -50,6 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
+@@ -50,6 +50,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
  #include "osd.h"
  #include "hardware.h"
  #include "menu.h"
 +#include "kiosk.h"
++#include "kiosk_picture.h"
  #include "user_io.h"
  #include "debug.h"
  #include "fpga_io.h"
-@@ -692,6 +693,17 @@ void menu_key_set(unsigned int c)
+@@ -692,6 +694,17 @@ void menu_key_set(unsigned int c)
  static int hold_cnt = 0;
  static uint32_t menu_key_get(void)
  {
@@ -1103,7 +1213,7 @@ index c7efa57..f030cd5 100644
  	static uint32_t prev_key = 0;
  	static unsigned long db_time = 0;
  	if (prev_key != menu_key || !db_time)
-@@ -1840,7 +1852,7 @@ void HandleUI(void)
+@@ -1840,7 +1853,7 @@ void HandleUI(void)
  			menustate = MENU_UNLOCK1;
  			osd_code_entry[0] = 0;
  		}
@@ -1112,7 +1222,7 @@ index c7efa57..f030cd5 100644
  		{
  			OsdSetSize(16);
  			menusub = 0;
-@@ -9261,6 +9273,7 @@ void HandleUI(void)
+@@ -9261,6 +9274,7 @@ void HandleUI(void)
  
  void open_joystick_setup()
  {
@@ -1120,7 +1230,7 @@ index c7efa57..f030cd5 100644
  	OsdSetSize(16);
  	menusub = 0;
  	OsdClear();
-@@ -9465,6 +9478,7 @@ static void set_text(const char *message, unsigned char code)
+@@ -9465,6 +9479,7 @@ static void set_text(const char *message, unsigned char code)
  
  void InfoMessage(const char *message, int timeout, const char *title)
  {
@@ -1128,7 +1238,7 @@ index c7efa57..f030cd5 100644
  	if (menustate <= MENU_INFO)
  	{
  		if (menustate != MENU_INFO)
-@@ -9495,6 +9509,7 @@ int menu_present()
+@@ -9495,6 +9510,7 @@ int menu_present()
  
  void Info(const char *message, int timeout, int width, int height, int frame)
  {
@@ -1136,7 +1246,15 @@ index c7efa57..f030cd5 100644
  	if (menustate <= MENU_INFO)
  	{
  		OSD_PrintInfo(message, &width, &height, frame);
-@@ -9610,6 +9625,6 @@ void ProgressMessage(const char* title, const char* text, int current, int max)
+@@ -9585,6 +9601,7 @@ static void progress_boxes(char *out, int boxes, int value, int max)
+ void ProgressMessage(const char* title, const char* text, int current, int max)
+ {
+ 	static int progress;
++	kiosk_loading(current, max);
+ 	if (!current && !max)
+ 	{
+ 		progress = -1;
+@@ -9610,6 +9627,6 @@ void ProgressMessage(const char* title, const char* text, int current, int max)
  		for (int i = 0; i <= new_progress; i++) buf[i] = (i < new_progress) ? 0x7F : c;
  		buf[PROGRESS_CNT] = 0;
  
@@ -1214,7 +1332,7 @@ index 59a79a2..0f8fb62 100644
  
  			name = user_io_create_config_name();
 diff --git a/video.cpp b/video.cpp
-index 4ab0228..cf4edc0 100644
+index 4ab0228..fa5e285 100644
 --- a/video.cpp
 +++ b/video.cpp
 @@ -28,6 +28,7 @@
@@ -1279,8 +1397,34 @@ index 4ab0228..cf4edc0 100644
  	if (fb_base)
  	{
  		int res = spi_uio_cmd_cont(UIO_SET_FBUF);
+@@ -4510,6 +4526,25 @@ void video_cmd(char *cmd)
+ 	}
+ }
+ 
++void video_set_for_now(const char *mode)
++{
++	static vmode_custom_t before;
++	vmode_custom_t v = {};
++	char work[64];
++	if (!mode) video_set_mode(&before, 0);
++	else if (parse_custom_video_mode(strcpyz(work, mode), &v) == -2)
++	{
++		before = v_cur;
++		video_set_mode(&v, v.Fpix);
++	}
++}
++
++void video_get_size(int *width, int *height)
++{
++	*width = v_cur.item[1];
++	*height = v_cur.item[5];
++}
++
+ void video_mode_cmd(char *cmd)
+ {
+ 	vmode_custom_t v = {};
 diff --git a/video.h b/video.h
-index b41f92b..fb31ecb 100644
+index b41f92b..fe5e7e2 100644
 --- a/video.h
 +++ b/video.h
 @@ -35,6 +35,8 @@ struct VideoInfo
@@ -1292,3 +1436,12 @@ index b41f92b..fb31ecb 100644
  bool  video_audio_96k();
  
  void  video_init();
+@@ -73,6 +75,8 @@ void video_menu_bg(int n, int idle = 0);
+ int video_bg_has_picture();
+ int video_chvt(int num);
+ void video_cmd(char *cmd);
++void video_set_for_now(const char *mode);        // a modeline until the call with NULL
++void video_get_size(int *width, int *height);
+ void video_mode_cmd(char *cmd);
+ 
+ void video_core_description(char *str, size_t len);
