@@ -2319,6 +2319,7 @@ static int modes_sent = 0;
 static void video_set_mode(vmode_custom_t *v, double Fpix)
 {
 	PROFILE_FUNCTION();
+	kiosk_loading_new_mode();
 
 	setGamma();
 	setScaler();

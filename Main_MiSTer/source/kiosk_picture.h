@@ -34,5 +34,7 @@ void kiosk_loading(const char *title, int current, int max);
 void kiosk_loading_poll(bool leave);
 // The scaler belongs to the page: its mode has to stay.
 bool kiosk_loading_holds();
+// Before the scaler gets any mode: a CRT that has the page goes back to the core's own picture first.
+void kiosk_loading_new_mode();
 
 #endif

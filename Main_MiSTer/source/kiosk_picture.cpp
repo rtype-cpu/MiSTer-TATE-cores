@@ -14,6 +14,7 @@
 
 #define SHOWN_FILE  "/tmp/kiosk_picture_shown"             // from the old program to the new one: the picture is on
 #define WRONG_FILE  "/tmp/kiosk_wrong_rate"                // a CRT's page once wasn't at 15 kHz: none any more until a restart
+#define ON_CRT_FILE "/tmp/kiosk_on_crt"                    // a CRT has the page now, for a program that starts after a crash
 #define RATES_FILE  "/tmp/kiosk_rates"                     // when it is there, each page on a CRT adds what was measured
 #define MODE_FILE   "/sys/module/MiSTer_fb/parameters/mode" // writing it clears the framebuffer
 #define PICTURE     0x22001000      // after the 32 MB for the cores and the 4 KB for the palette
@@ -261,13 +262,39 @@ static bool loading_show(bool crt)
 	int width, height;
 	video_get_size(&width, &height);
 	send_place(note, width, height);
-	if (other_mode) set_vga_fb(1);
+	if (other_mode)
+	{
+		FILE *f = fopen(ON_CRT_FILE, "w");
+		if (f) fclose(f);
+		set_vga_fb(1);
+	}
 	return true;
+}
+
+static void crt_back()
+{
+	set_vga_fb(0);
+	unlink(ON_CRT_FILE);
+}
+
+void kiosk_loading_new_mode()
+{
+	static bool first = true;
+	if (first && !access(ON_CRT_FILE, F_OK)) crt_back();
+	first = false;
+	if (!other_mode || (loading != SHOWN && loading != HOLDING)) return;
+	// An HDMI screen was plugged in, or somebody asked for a mode.
+	printf("The scaler gets another mode: the loading page goes.\n");
+	crt_back();
+	spi_uio_cmd16(UIO_SET_FBUF, 0);
+	loading = OFF;
+	if (ended) unlink(KIOSK_LOADING_FILE);
 }
 
 static void page_off()
 {
-	if (other_mode) set_vga_fb(0);
+	loading = OFF;
+	if (other_mode) crt_back();
 	spi_uio_cmd16(UIO_SET_FBUF, 0);
 	if (other_mode) mode_back();
 	if (!other_mode || !readings) return;
@@ -295,7 +322,6 @@ static bool page_right()
 	bool same = modes == video_modes_sent();
 	if (same && near(time, page_time, TIME_OFF)) return true;
 	page_off();
-	loading = OFF;
 	FILE *f = fopen(WRONG_FILE, "w");
 	if (f)
 	{
