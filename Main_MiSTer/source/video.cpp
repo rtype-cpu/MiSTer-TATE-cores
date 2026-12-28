@@ -4535,8 +4535,22 @@ void video_set_for_now(const char *mode)
 	else if (parse_custom_video_mode(strcpyz(work, mode), &v) == -2)
 	{
 		before = v_cur;
-		video_set_mode(&v, v.Fpix);
+		video_set_mode(&v, 0);            // 0: at its own rate, never pulled along by the core's
 	}
+}
+
+uint32_t video_scaler_time()
+{
+	uint32_t time = 0;
+	if (!spi_uio_cmd_cont(UIO_GET_VRES)) { DisableIO(); return 0; }
+	for (int i = 1; i <= 13; i++)
+	{
+		uint16_t word = spi_w(0);
+		if (i == 12) time = word;
+		if (i == 13) time |= word << 16;
+	}
+	DisableIO();
+	return time;
 }
 
 void video_get_size(int *width, int *height)

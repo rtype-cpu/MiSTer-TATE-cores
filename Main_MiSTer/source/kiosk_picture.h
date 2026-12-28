@@ -21,8 +21,9 @@ bool kiosk_picture_size(int width, int height);
 void kiosk_picture_release();
 void kiosk_picture_poll();
 
-// The game list's page while the ROMs are copied. The list writes "crt" or "hdmi" here before it starts a game; the new program
-// writes two percentages in its place while the picture shows, and removes the file once the game runs: how much of the MRA's files
+// The game list's page while the ROMs are copied. The list writes "crt" or "hdmi" here before it starts a game, or "none"
+// when it has no page to show. The new program writes two percentages in its place, also when it doesn't show the page, so that
+// the list knows that the game is on its way, and removes the file once the game runs: how much of the MRA's files
 // is read, and how much of the ROM is sent to the core. A ROM with an address in the MRA is only read.
 #define KIOSK_LOADING_FILE "/tmp/kiosk_loading"
 

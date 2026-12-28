@@ -19,7 +19,8 @@
 #define LOADING_MS  150             // before that, how long a step will take is a guess
 #define SMALL_ROM   65536           // settings and the like: sent at once
 #define LEFT_MS     800             // a picture for less than that would only flash
-#define PLL_MS      50
+#define STEADY_MS   60              // the new rate has to hold for some pictures before a CRT gets it
+#define RATE_MS     300             // without it by then the CRT stays black
 #define MODE_60HZ   "640,30,60,70,240,4,4,14,12587"        // both 15.73 kHz
 #define MODE_50HZ   "640,30,60,70,288,6,4,14,12587"
 
@@ -149,16 +150,18 @@ void kiosk_picture_poll()
 
 static enum { UNKNOWN, WAITING, SHOWN, OFF } loading = UNKNOWN;
 static bool other_mode = false;
+static bool ended = false;
 
-static bool loading_wanted(bool *crt)
+static bool loading_asked(bool *crt, bool *page)
 {
 	char screen[16] = {};
 	FILE *f = fopen(KIOSK_LOADING_FILE, "r");
 	if (!f) return false;
-	bool wanted = fscanf(f, "%15s", screen) == 1 && kiosk_locked() && !is_menu();
+	bool asked = fscanf(f, "%15s", screen) == 1 && kiosk_locked() && !is_menu();
 	fclose(f);
 	*crt = !strcmp(screen, "crt");
-	return wanted;
+	*page = *crt || !strcmp(screen, "hdmi");
+	return asked;
 }
 
 static void loading_note(int read, int sent)
@@ -167,6 +170,33 @@ static void loading_note(int read, int sent)
 	if (!f) return;
 	bool written = fprintf(f, "%d %d\n", read, sent) > 0;
 	if (!fclose(f) && written) rename(KIOSK_LOADING_FILE ".new", KIOSK_LOADING_FILE);
+}
+
+// The core starts the scaler's new pixel clock only after the next command with the switches, so they are sent once before the
+// analog output changes over. Until then the new lines run at the old clock, which is far from 15 kHz.
+static bool at_15khz(int lines, uint32_t before)
+{
+	bool changed = false;            // the time from before the change may look right, and stays while no new picture comes
+	user_io_send_buttons(1);
+	unsigned long end = GetTimer(RATE_MS), steady = 0;
+	while (!CheckTimer(end))
+	{
+		usleep(5000);
+		uint32_t time = video_scaler_time();
+		uint32_t hz = time ? (uint32_t)(lines * 100000000LL / time) : 0;
+		if (time != before) changed = true;
+		if (!changed || hz < 15600 || hz > 15900) steady = 0;
+		else if (!steady) steady = GetTimer(STEADY_MS);
+		else if (CheckTimer(steady)) return true;
+	}
+	printf("The scaler isn't at 15 kHz: no loading page.\n");
+	return false;
+}
+
+static void mode_back()
+{
+	video_set_for_now(NULL);
+	user_io_send_buttons(1);
 }
 
 // A CRT gets the picture by way of the scaler, which has to run at 15 kHz before it reaches the analog output. An HDMI screen on
@@ -181,8 +211,13 @@ static bool loading_show(bool crt)
 		bool pal = note.height == 288;
 		if (video_is_direct() || cfg.forced_scandoubler || cfg.fb_terminal != 2 || video_hdmi_answers()) return false;
 		if (note.width != 640 || (note.height != 240 && !pal)) return false;
+		uint32_t before = video_scaler_time();
 		video_set_for_now(pal ? MODE_50HZ : MODE_60HZ);
-		usleep(PLL_MS * 1000);
+		if (!at_15khz(pal ? 312 : 262, before))
+		{
+			mode_back();
+			return false;
+		}
 	}
 	int width, height;
 	video_get_size(&width, &height);
@@ -196,8 +231,15 @@ void kiosk_loading(const char *title, int current, int max)
 	static bool crt = false;
 	static unsigned long start = 0;      // of this step: reading the files, or sending one ROM
 	static int done[2] = {};
-	if (loading == OFF) return;
-	if (loading == UNKNOWN) loading = loading_wanted(&crt) ? WAITING : OFF;
+	static bool asked = false;
+	if (loading == UNKNOWN)
+	{
+		bool page = false;
+		asked = loading_asked(&crt, &page);
+		loading = asked && page ? WAITING : OFF;
+		if (asked) loading_note(0, 0);
+	}
+	if (!asked || ended) return;
 	if (max <= 0 || !title)
 	{
 		start = GetTimer(0);
@@ -209,26 +251,22 @@ void kiosk_loading(const char *title, int current, int max)
 	if (percent > 100) percent = 100;
 	bool more = percent > done[sending];
 	if (more) done[sending] = percent;
-	if (loading == WAITING)
-	{
-		unsigned long passed = GetTimer(0) - start;
-		if (percent <= 0 || passed < LOADING_MS || passed * (100 - percent) < (unsigned long)LEFT_MS * percent) return;
-		loading = loading_show(crt) ? SHOWN : OFF;
-		more = true;
-	}
-	if (loading == SHOWN && more) loading_note(done[0], done[1]);
+	if (more) loading_note(done[0], done[1]);
+	if (loading != WAITING || percent <= 0) return;
+	unsigned long passed = GetTimer(0) - start;
+	if (passed < LOADING_MS || passed * (100 - percent) < (unsigned long)LEFT_MS * percent) return;
+	loading = loading_show(crt) ? SHOWN : OFF;
 }
 
 void kiosk_loading_end()
 {
-	static bool ended = false;
 	if (ended) return;
 	ended = true;
 	if (loading == SHOWN)
 	{
 		if (other_mode) set_vga_fb(0);
 		spi_uio_cmd16(UIO_SET_FBUF, 0);
-		if (other_mode) video_set_for_now(NULL);
+		if (other_mode) mode_back();
 	}
 	loading = OFF;
 	unlink(KIOSK_LOADING_FILE);
