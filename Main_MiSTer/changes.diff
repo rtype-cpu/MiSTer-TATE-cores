@@ -777,10 +777,10 @@ index 0000000..8194d5c
 +#endif
 diff --git a/kiosk_picture.cpp b/kiosk_picture.cpp
 new file mode 100644
-index 0000000..0fc97da
+index 0000000..05279f3
 --- /dev/null
 +++ b/kiosk_picture.cpp
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,364 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <strings.h>
@@ -1038,7 +1038,9 @@ index 0000000..0fc97da
 +{
 +	if (!other_mode) return true;
 +	note_t note;
-+	uint32_t hz = read_note(&note) ? rate_of(video_scaler_time(), note.height == 288 ? 312 : 262) : 0;
++	uint32_t time = video_scaler_time();
++	if (!time) time = video_scaler_time();          // not measured isn't wrong yet
++	uint32_t hz = read_note(&note) ? rate_of(time, note.height == 288 ? 312 : 262) : 0;
 +	if (!readings++ || hz < lowest) lowest = hz;
 +	if (hz > highest) highest = hz;
 +	if (is_15khz(hz)) return true;
@@ -1466,7 +1468,7 @@ index 59a79a2..0f8fb62 100644
  
  			name = user_io_create_config_name();
 diff --git a/video.cpp b/video.cpp
-index 4ab0228..e4138dd 100644
+index 4ab0228..959f01f 100644
 --- a/video.cpp
 +++ b/video.cpp
 @@ -28,6 +28,7 @@
@@ -1559,7 +1561,7 @@ index 4ab0228..e4138dd 100644
 +uint32_t video_scaler_time()
 +{
 +	uint32_t time = 0;
-+	if (!spi_uio_cmd_cont(UIO_GET_VRES)) { DisableIO(); return 0; }
++	spi_uio_cmd_cont(UIO_GET_VRES);          // the answer to the command itself is always 0
 +	for (int i = 1; i <= 13; i++)
 +	{
 +		uint16_t word = spi_w(0);

@@ -4543,7 +4543,7 @@ void video_set_for_now(const char *mode)
 uint32_t video_scaler_time()
 {
 	uint32_t time = 0;
-	if (!spi_uio_cmd_cont(UIO_GET_VRES)) { DisableIO(); return 0; }
+	spi_uio_cmd_cont(UIO_GET_VRES);          // the answer to the command itself is always 0
 	for (int i = 1; i <= 13; i++)
 	{
 		uint16_t word = spi_w(0);

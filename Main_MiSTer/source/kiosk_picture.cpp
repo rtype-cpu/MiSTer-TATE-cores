@@ -255,7 +255,9 @@ static bool page_right()
 {
 	if (!other_mode) return true;
 	note_t note;
-	uint32_t hz = read_note(&note) ? rate_of(video_scaler_time(), note.height == 288 ? 312 : 262) : 0;
+	uint32_t time = video_scaler_time();
+	if (!time) time = video_scaler_time();          // not measured isn't wrong yet
+	uint32_t hz = read_note(&note) ? rate_of(time, note.height == 288 ? 312 : 262) : 0;
 	if (!readings++ || hz < lowest) lowest = hz;
 	if (hz > highest) highest = hz;
 	if (is_15khz(hz)) return true;
