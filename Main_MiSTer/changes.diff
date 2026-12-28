@@ -131,7 +131,7 @@ index 0965a6a..a2bd25c 100644
  						char *p = cmd + 10;
 diff --git a/kiosk.cpp b/kiosk.cpp
 new file mode 100644
-index 0000000..383aa7e
+index 0000000..a042e4d
 --- /dev/null
 +++ b/kiosk.cpp
 @@ -0,0 +1,308 @@
@@ -401,7 +401,7 @@ index 0000000..383aa7e
 +{
 +	static int last_cells = -1;
 +	note_screens();
-+	kiosk_loading_end();
++	kiosk_loading_poll(hold_dev >= 0);
 +	kiosk_picture_poll();
 +	kiosk_input_poll();
 +	check_still_turned();
@@ -777,10 +777,10 @@ index 0000000..8194d5c
 +#endif
 diff --git a/kiosk_picture.cpp b/kiosk_picture.cpp
 new file mode 100644
-index 0000000..43e4af2
+index 0000000..af1620d
 --- /dev/null
 +++ b/kiosk_picture.cpp
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,323 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <strings.h>
@@ -791,6 +791,7 @@ index 0000000..43e4af2
 +#include "user_io.h"
 +#include "video.h"
 +#include "cfg.h"
++#include "shmem.h"
 +#include "kiosk.h"
 +#include "kiosk_picture.h"
 +
@@ -803,6 +804,10 @@ index 0000000..43e4af2
 +#define SMALL_ROM   65536           // settings and the like: sent at once
 +#define LEFT_MS     800             // a picture for less than that would only flash
 +#define STEADY_MS   60              // the new rate has to hold for some pictures before a CRT gets it
++#define FIRST_MS    6000            // the game's first picture isn't waited for any longer
++#define LOOK_MS     50
++#define FRAME       0x20000000      // where the scaler puts the core's pictures, also while it shows ours (scaler.h)
++#define FRAME_SIZE  (2048 * 3 * 1024)
 +#define RATE_MS     300             // without it by then the CRT stays black
 +#define MODE_60HZ   "640,30,60,70,240,4,4,14,12587"        // both 15.73 kHz
 +#define MODE_50HZ   "640,30,60,70,288,6,4,14,12587"
@@ -931,19 +936,20 @@ index 0000000..43e4af2
 +	video_fb_enable(0);
 +}
 +
-+static enum { UNKNOWN, WAITING, SHOWN, OFF } loading = UNKNOWN;
++static enum { UNKNOWN, WAITING, SHOWN, HOLDING, OFF } loading = UNKNOWN;
 +static bool other_mode = false;
 +static bool ended = false;
 +
-+static bool loading_asked(bool *crt, bool *page)
++static bool loading_asked(bool *crt, bool *page, bool *much)
 +{
-+	char screen[16] = {};
++	char screen[16] = {}, size[16] = {};
 +	FILE *f = fopen(KIOSK_LOADING_FILE, "r");
 +	if (!f) return false;
-+	bool asked = fscanf(f, "%15s", screen) == 1 && kiosk_locked() && !is_menu();
++	bool asked = fscanf(f, "%15s %15s", screen, size) >= 1 && kiosk_locked() && !is_menu();
 +	fclose(f);
 +	*crt = !strcmp(screen, "crt");
 +	*page = *crt || !strcmp(screen, "hdmi");
++	*much = !strcmp(size, "large");
 +	return asked;
 +}
 +
@@ -1017,10 +1023,11 @@ index 0000000..43e4af2
 +	static bool asked = false;
 +	if (loading == UNKNOWN)
 +	{
-+		bool page = false;
-+		asked = loading_asked(&crt, &page);
++		bool page = false, much = false;
++		asked = loading_asked(&crt, &page, &much);
 +		loading = asked && page ? WAITING : OFF;
 +		if (asked) loading_note(0, 0);
++		if (loading == WAITING && much) loading = loading_show(crt) ? SHOWN : OFF;
 +	}
 +	if (!asked || ended) return;
 +	if (max <= 0 || !title)
@@ -1041,11 +1048,9 @@ index 0000000..43e4af2
 +	loading = loading_show(crt) ? SHOWN : OFF;
 +}
 +
-+void kiosk_loading_end()
++static void loading_finish()
 +{
-+	if (ended) return;
-+	ended = true;
-+	if (loading == SHOWN)
++	if (loading == HOLDING)
 +	{
 +		if (other_mode) set_vga_fb(0);
 +		spi_uio_cmd16(UIO_SET_FBUF, 0);
@@ -1054,12 +1059,57 @@ index 0000000..43e4af2
 +	loading = OFF;
 +	unlink(KIOSK_LOADING_FILE);
 +}
++
++// The core has put out a new picture and it isn't black.
++static bool game_draws()
++{
++	static uint8_t *frame = NULL;
++	static int number = -1;
++	if (!frame) frame = (uint8_t *)shmem_map(FRAME, FRAME_SIZE);
++	if (!frame) return true;
++
++	uint8_t head[16], line[2048 * 3];
++	memcpy(head, frame, sizeof(head));
++	int first = head[2] << 8 | head[3], width = (head[6] << 8 | head[7]) * 3, height = head[8] << 8 | head[9], stride = head[10] << 8 | head[11];
++	if (head[0] != 1 || head[1] != 1 || !width || width > (int)sizeof(line) || height < 32 || stride < width || first + stride * height > FRAME_SIZE) return false;
++	int before = number;
++	number = head[5] >> 5;
++	if (before < 0 || before == number) return false;
++
++	int lit = 0, rows = 0;
++	for (int y = height / 48; y < height; y += height / 24, rows++)
++	{
++		memcpy(line, frame + first + y * stride, width);
++		for (int x = 0; x < width; x++) lit += line[x] > 48;
++	}
++	return lit > width * rows / 250;
++}
++
++bool kiosk_loading_holds() { return loading == HOLDING; }
++
++void kiosk_loading_poll(bool leave)
++{
++	static unsigned long end = 0, look = 0;
++	if (!ended)
++	{
++		ended = true;
++		if (loading == SHOWN)
++		{
++			loading = HOLDING;
++			end = GetTimer(FIRST_MS);
++		}
++		else loading_finish();
++	}
++	if (loading != HOLDING || !CheckTimer(look)) return;
++	look = GetTimer(LOOK_MS);
++	if (leave || !kiosk_locked() || CheckTimer(end) || game_draws()) loading_finish();
++}
 diff --git a/kiosk_picture.h b/kiosk_picture.h
 new file mode 100644
-index 0000000..2305900
+index 0000000..0fc04e7
 --- /dev/null
 +++ b/kiosk_picture.h
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,38 @@
 +#ifndef KIOSK_PICTURE_H
 +#define KIOSK_PICTURE_H
 +
@@ -1083,16 +1133,19 @@ index 0000000..2305900
 +void kiosk_picture_release();
 +void kiosk_picture_poll();
 +
-+// The game list's page while the ROMs are copied. The list writes "crt" or "hdmi" here before it starts a game, or "none"
-+// when it has no page to show. The new program writes two percentages in its place, also when it doesn't show the page, so that
-+// the list knows that the game is on its way, and removes the file once the game runs: how much of the MRA's files
-+// is read, and how much of the ROM is sent to the core. A ROM with an address in the MRA is only read.
++// The game list's page while the ROMs are copied. The list writes "crt" or "hdmi" here before it starts a game, or "none" when it
++// has no page to show; "large" after it for a game that is sure to take long, whose page then shows at once. The new program writes
++// two percentages in its place, also when it doesn't show the page, so that the list knows that the game is on its way: how much
++// of the MRA's files is read, and how much of the ROM is sent to the core. A ROM with an address in the MRA is only read. It
++// removes the file once the game is on the screen.
 +#define KIOSK_LOADING_FILE "/tmp/kiosk_loading"
 +
 +// From ProgressMessage. Shows the picture unless the rest won't take long enough to be worth it.
 +void kiosk_loading(const char *title, int current, int max);
-+// The game runs. Only the first call after the program has started counts.
-+void kiosk_loading_end();
++// While the program runs. The page stays until the game draws something, or somebody holds Start (leave).
++void kiosk_loading_poll(bool leave);
++// The scaler belongs to the page: its mode has to stay.
++bool kiosk_loading_holds();
 +
 +#endif
 diff --git a/kiosk_turned.cpp b/kiosk_turned.cpp
@@ -1374,7 +1427,7 @@ index 59a79a2..0f8fb62 100644
  
  			name = user_io_create_config_name();
 diff --git a/video.cpp b/video.cpp
-index 4ab0228..a5e33db 100644
+index 4ab0228..e4138dd 100644
 --- a/video.cpp
 +++ b/video.cpp
 @@ -28,6 +28,7 @@
@@ -1418,7 +1471,15 @@ index 4ab0228..a5e33db 100644
  }
  
  // Structure to hold DAC configuration
-@@ -3637,6 +3646,7 @@ static void fb_write_module_params()
+@@ -3488,6 +3497,7 @@ void video_mode_adjust(bool force)
+ {
+ 	static bool rep_force = false;
+ 	if (force) rep_force = true;
++	if (kiosk_loading_holds()) return;
+ 
+ 	VideoInfo video_info = current_video_info;
+ 
+@@ -3637,6 +3647,7 @@ static void fb_write_module_params()
  	int width = con_width;
  	int height = con_height;
  	int font = !con_crt ? 0 : (height < 400) ? 8 : 16;
@@ -1426,7 +1487,7 @@ index 4ab0228..a5e33db 100644
  
  	offload_add_work([=]
  	{
-@@ -3660,6 +3670,12 @@ void video_fb_enable(int enable, int n)
+@@ -3660,6 +3671,12 @@ void video_fb_enable(int enable, int n)
  {
  	PROFILE_FUNCTION();
  
@@ -1439,7 +1500,7 @@ index 4ab0228..a5e33db 100644
  	if (fb_base)
  	{
  		int res = spi_uio_cmd_cont(UIO_SET_FBUF);
-@@ -4510,6 +4526,39 @@ void video_cmd(char *cmd)
+@@ -4510,6 +4527,39 @@ void video_cmd(char *cmd)
  	}
  }
  

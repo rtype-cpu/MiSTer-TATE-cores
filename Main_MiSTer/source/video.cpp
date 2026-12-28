@@ -3497,6 +3497,7 @@ void video_mode_adjust(bool force)
 {
 	static bool rep_force = false;
 	if (force) rep_force = true;
+	if (kiosk_loading_holds()) return;
 
 	VideoInfo video_info = current_video_info;
 

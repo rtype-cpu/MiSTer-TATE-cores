@@ -8,6 +8,7 @@
 #include "user_io.h"
 #include "video.h"
 #include "cfg.h"
+#include "shmem.h"
 #include "kiosk.h"
 #include "kiosk_picture.h"
 
@@ -20,6 +21,10 @@
 #define SMALL_ROM   65536           // settings and the like: sent at once
 #define LEFT_MS     800             // a picture for less than that would only flash
 #define STEADY_MS   60              // the new rate has to hold for some pictures before a CRT gets it
+#define FIRST_MS    6000            // the game's first picture isn't waited for any longer
+#define LOOK_MS     50
+#define FRAME       0x20000000      // where the scaler puts the core's pictures, also while it shows ours (scaler.h)
+#define FRAME_SIZE  (2048 * 3 * 1024)
 #define RATE_MS     300             // without it by then the CRT stays black
 #define MODE_60HZ   "640,30,60,70,240,4,4,14,12587"        // both 15.73 kHz
 #define MODE_50HZ   "640,30,60,70,288,6,4,14,12587"
@@ -148,19 +153,20 @@ void kiosk_picture_poll()
 	video_fb_enable(0);
 }
 
-static enum { UNKNOWN, WAITING, SHOWN, OFF } loading = UNKNOWN;
+static enum { UNKNOWN, WAITING, SHOWN, HOLDING, OFF } loading = UNKNOWN;
 static bool other_mode = false;
 static bool ended = false;
 
-static bool loading_asked(bool *crt, bool *page)
+static bool loading_asked(bool *crt, bool *page, bool *much)
 {
-	char screen[16] = {};
+	char screen[16] = {}, size[16] = {};
 	FILE *f = fopen(KIOSK_LOADING_FILE, "r");
 	if (!f) return false;
-	bool asked = fscanf(f, "%15s", screen) == 1 && kiosk_locked() && !is_menu();
+	bool asked = fscanf(f, "%15s %15s", screen, size) >= 1 && kiosk_locked() && !is_menu();
 	fclose(f);
 	*crt = !strcmp(screen, "crt");
 	*page = *crt || !strcmp(screen, "hdmi");
+	*much = !strcmp(size, "large");
 	return asked;
 }
 
@@ -234,10 +240,11 @@ void kiosk_loading(const char *title, int current, int max)
 	static bool asked = false;
 	if (loading == UNKNOWN)
 	{
-		bool page = false;
-		asked = loading_asked(&crt, &page);
+		bool page = false, much = false;
+		asked = loading_asked(&crt, &page, &much);
 		loading = asked && page ? WAITING : OFF;
 		if (asked) loading_note(0, 0);
+		if (loading == WAITING && much) loading = loading_show(crt) ? SHOWN : OFF;
 	}
 	if (!asked || ended) return;
 	if (max <= 0 || !title)
@@ -258,11 +265,9 @@ void kiosk_loading(const char *title, int current, int max)
 	loading = loading_show(crt) ? SHOWN : OFF;
 }
 
-void kiosk_loading_end()
+static void loading_finish()
 {
-	if (ended) return;
-	ended = true;
-	if (loading == SHOWN)
+	if (loading == HOLDING)
 	{
 		if (other_mode) set_vga_fb(0);
 		spi_uio_cmd16(UIO_SET_FBUF, 0);
@@ -270,4 +275,49 @@ void kiosk_loading_end()
 	}
 	loading = OFF;
 	unlink(KIOSK_LOADING_FILE);
+}
+
+// The core has put out a new picture and it isn't black.
+static bool game_draws()
+{
+	static uint8_t *frame = NULL;
+	static int number = -1;
+	if (!frame) frame = (uint8_t *)shmem_map(FRAME, FRAME_SIZE);
+	if (!frame) return true;
+
+	uint8_t head[16], line[2048 * 3];
+	memcpy(head, frame, sizeof(head));
+	int first = head[2] << 8 | head[3], width = (head[6] << 8 | head[7]) * 3, height = head[8] << 8 | head[9], stride = head[10] << 8 | head[11];
+	if (head[0] != 1 || head[1] != 1 || !width || width > (int)sizeof(line) || height < 32 || stride < width || first + stride * height > FRAME_SIZE) return false;
+	int before = number;
+	number = head[5] >> 5;
+	if (before < 0 || before == number) return false;
+
+	int lit = 0, rows = 0;
+	for (int y = height / 48; y < height; y += height / 24, rows++)
+	{
+		memcpy(line, frame + first + y * stride, width);
+		for (int x = 0; x < width; x++) lit += line[x] > 48;
+	}
+	return lit > width * rows / 250;
+}
+
+bool kiosk_loading_holds() { return loading == HOLDING; }
+
+void kiosk_loading_poll(bool leave)
+{
+	static unsigned long end = 0, look = 0;
+	if (!ended)
+	{
+		ended = true;
+		if (loading == SHOWN)
+		{
+			loading = HOLDING;
+			end = GetTimer(FIRST_MS);
+		}
+		else loading_finish();
+	}
+	if (loading != HOLDING || !CheckTimer(look)) return;
+	look = GetTimer(LOOK_MS);
+	if (leave || !kiosk_locked() || CheckTimer(end) || game_draws()) loading_finish();
 }
