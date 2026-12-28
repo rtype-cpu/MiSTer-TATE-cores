@@ -19,7 +19,7 @@ index ad70709..01c7053 100644
  }
  
 diff --git a/fpga_io.cpp b/fpga_io.cpp
-index 34a0bd8..91ecf33 100644
+index 34a0bd8..2115eec 100644
 --- a/fpga_io.cpp
 +++ b/fpga_io.cpp
 @@ -17,6 +17,7 @@
@@ -30,7 +30,23 @@ index 34a0bd8..91ecf33 100644
  
  #include "fpga_base_addr_ac5.h"
  #include "fpga_manager.h"
-@@ -637,6 +638,7 @@ char *getappname()
+@@ -426,6 +427,7 @@ static int make_env(const char *name, const char *cfg)
+ 
+ int fpga_load_rbf(const char *name, const char *cfg, const char *xml)
+ {
++	kiosk_loading_off();
+ 	OsdDisable();
+ 	static char path[1024];
+ 	int ret = 0;
+@@ -604,6 +606,7 @@ int fpga_get_hdmi_int()
+ 
+ void reboot(int cold)
+ {
++	kiosk_loading_off();
+ 	ide_flush();
+ 	sync();
+ 	fpga_core_reset(1);
+@@ -637,6 +640,7 @@ char *getappname()
  
  void app_restart(const char *path, const char *xml, const char *exe)
  {
@@ -777,10 +793,10 @@ index 0000000..8194d5c
 +#endif
 diff --git a/kiosk_picture.cpp b/kiosk_picture.cpp
 new file mode 100644
-index 0000000..87114f5
+index 0000000..784588a
 --- /dev/null
 +++ b/kiosk_picture.cpp
-@@ -0,0 +1,424 @@
+@@ -0,0 +1,429 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <strings.h>
@@ -1061,18 +1077,23 @@ index 0000000..87114f5
 +	unlink(ON_CRT_FILE);
 +}
 +
-+void kiosk_loading_new_mode()
++bool kiosk_loading_off()
 +{
 +	static bool first = true;
-+	if (first && !access(ON_CRT_FILE, F_OK)) crt_back();
++	if (first && !access(ON_CRT_FILE, F_OK) && is_fpga_ready(1)) crt_back();
 +	first = false;
-+	if (!other_mode || (loading != SHOWN && loading != HOLDING)) return;
-+	// An HDMI screen was plugged in, or somebody asked for a mode.
-+	printf("The scaler gets another mode: the loading page goes.\n");
++	if (!other_mode || (loading != SHOWN && loading != HOLDING)) return false;
++	loading = OFF;
 +	crt_back();
 +	spi_uio_cmd16(UIO_SET_FBUF, 0);
-+	loading = OFF;
 +	if (ended) unlink(KIOSK_LOADING_FILE);
++	return true;
++}
++
++void kiosk_loading_new_mode()
++{
++	// An HDMI screen was plugged in, or somebody asked for a mode.
++	if (kiosk_loading_off()) printf("The scaler gets another mode: the loading page goes.\n");
 +}
 +
 +static void page_off()
@@ -1207,10 +1228,10 @@ index 0000000..87114f5
 +}
 diff --git a/kiosk_picture.h b/kiosk_picture.h
 new file mode 100644
-index 0000000..41718e7
+index 0000000..112f75b
 --- /dev/null
 +++ b/kiosk_picture.h
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,42 @@
 +#ifndef KIOSK_PICTURE_H
 +#define KIOSK_PICTURE_H
 +
@@ -1249,6 +1270,8 @@ index 0000000..41718e7
 +bool kiosk_loading_holds();
 +// Before the scaler gets any mode: a CRT that has the page goes back to the core's own picture first.
 +void kiosk_loading_new_mode();
++// The same before a core is loaded or the MiSTer restarts. True when a CRT had the page.
++bool kiosk_loading_off();
 +
 +#endif
 diff --git a/kiosk_turned.cpp b/kiosk_turned.cpp

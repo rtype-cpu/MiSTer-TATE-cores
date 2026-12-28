@@ -278,18 +278,23 @@ static void crt_back()
 	unlink(ON_CRT_FILE);
 }
 
-void kiosk_loading_new_mode()
+bool kiosk_loading_off()
 {
 	static bool first = true;
-	if (first && !access(ON_CRT_FILE, F_OK)) crt_back();
+	if (first && !access(ON_CRT_FILE, F_OK) && is_fpga_ready(1)) crt_back();
 	first = false;
-	if (!other_mode || (loading != SHOWN && loading != HOLDING)) return;
-	// An HDMI screen was plugged in, or somebody asked for a mode.
-	printf("The scaler gets another mode: the loading page goes.\n");
+	if (!other_mode || (loading != SHOWN && loading != HOLDING)) return false;
+	loading = OFF;
 	crt_back();
 	spi_uio_cmd16(UIO_SET_FBUF, 0);
-	loading = OFF;
 	if (ended) unlink(KIOSK_LOADING_FILE);
+	return true;
+}
+
+void kiosk_loading_new_mode()
+{
+	// An HDMI screen was plugged in, or somebody asked for a mode.
+	if (kiosk_loading_off()) printf("The scaler gets another mode: the loading page goes.\n");
 }
 
 static void page_off()

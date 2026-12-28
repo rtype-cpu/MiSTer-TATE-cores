@@ -427,6 +427,7 @@ static int make_env(const char *name, const char *cfg)
 
 int fpga_load_rbf(const char *name, const char *cfg, const char *xml)
 {
+	kiosk_loading_off();
 	OsdDisable();
 	static char path[1024];
 	int ret = 0;
@@ -605,6 +606,7 @@ int fpga_get_hdmi_int()
 
 void reboot(int cold)
 {
+	kiosk_loading_off();
 	ide_flush();
 	sync();
 	fpga_core_reset(1);
