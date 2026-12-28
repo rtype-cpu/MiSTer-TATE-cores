@@ -2314,6 +2314,8 @@ static void set_vrr_mode()
 	if (is_menu()) use_vrr = 0;
 }
 
+static int modes_sent = 0;
+
 static void video_set_mode(vmode_custom_t *v, double Fpix)
 {
 	PROFILE_FUNCTION();
@@ -2380,6 +2382,7 @@ static void video_set_mode(vmode_custom_t *v, double Fpix)
 	}
 
 	printf("Send HDMI parameters:\n");
+	modes_sent++;
 	spi_uio_cmd_cont(UIO_SET_VIDEO);
 	printf("video: ");
 	for (int i = 1; i <= 8; i++)
@@ -4553,6 +4556,19 @@ uint32_t video_scaler_time()
 	DisableIO();
 	return time;
 }
+
+int video_dots()
+{
+	int across = 0, down = 0;
+	for (int i = 1; i <= 4; i++)
+	{
+		across += v_cur.item[i];
+		down += v_cur.item[i + 4];
+	}
+	return across * down;
+}
+
+int video_modes_sent() { return modes_sent; }
 
 void video_get_size(int *width, int *height)
 {

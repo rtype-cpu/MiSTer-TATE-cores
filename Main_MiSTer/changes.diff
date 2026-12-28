@@ -777,10 +777,10 @@ index 0000000..8194d5c
 +#endif
 diff --git a/kiosk_picture.cpp b/kiosk_picture.cpp
 new file mode 100644
-index 0000000..05279f3
+index 0000000..11509c4
 --- /dev/null
 +++ b/kiosk_picture.cpp
-@@ -0,0 +1,364 @@
+@@ -0,0 +1,397 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <strings.h>
@@ -810,7 +810,10 @@ index 0000000..05279f3
 +#define LOOK_MS     50
 +#define FRAME       0x20000000      // where the scaler puts the core's pictures, also while it shows ours (scaler.h)
 +#define FRAME_SIZE  (2048 * 3 * 1024)
-+#define RATE_MS     300             // without it by then the CRT stays black
++#define OLD_MS      30              // some pictures at the clock from before
++#define RATE_MS     300             // for each step: without it by then the CRT stays black
++#define TIME_OFF    400             // of a picture's time in 10 ns. Ours is 1665210 or 1982998, the nearest ordinary modes 1666667 and 2000000
++#define MODE_KHZ    12587           // the pixel clock of both
 +#define MODE_60HZ   "640,30,60,70,240,4,4,14,12587"        // both 15.73 kHz
 +#define MODE_50HZ   "640,30,60,70,288,6,4,14,12587"
 +
@@ -941,7 +944,9 @@ index 0000000..05279f3
 +static enum { UNKNOWN, WAITING, SHOWN, HOLDING, OFF } loading = UNKNOWN;
 +static bool other_mode = false;
 +static bool ended = false;
-+static uint32_t lowest = 0, highest = 0, readings = 0;
++static uint32_t lowest = 0, highest = 0, readings = 0;     // of the picture's time while a CRT has the page
++static uint32_t page_time = 0;                              // what it has to be
++static int modes = 0;
 +
 +static bool loading_asked(bool *crt, bool *page, bool *much)
 +{
@@ -964,33 +969,62 @@ index 0000000..05279f3
 +	if (!fclose(f) && written) rename(KIOSK_LOADING_FILE ".new", KIOSK_LOADING_FILE);
 +}
 +
-+static uint32_t rate_of(uint32_t time, int lines) { return time ? (uint32_t)(lines * 100000000LL / time) : 0; }
-+static bool is_15khz(uint32_t hz) { return hz >= 15600 && hz <= 15900; }
++static bool near(uint32_t time, uint32_t wanted, uint32_t off) { return time && time + off >= wanted && time <= wanted + off; }
 +
-+// The core starts the scaler's new pixel clock only after the next command with the switches, so they are sent once before the
-+// analog output changes over. Until then the new lines run at the old clock, which is far from 15 kHz.
-+static bool at_15khz(int lines, uint32_t before)
++// Waits until the scaler's pictures have taken the wanted time for a while, 0: any time that stays the same. Returns the last time, 0 when
++// it doesn't get there.
++static uint32_t wait_for_time(uint32_t wanted, uint32_t off, int steady_ms)
 +{
-+	bool changed = false;            // the time from before the change may look right, and stays while no new picture comes
-+	user_io_send_buttons(1);
 +	unsigned long end = GetTimer(RATE_MS), steady = 0;
++	uint32_t last = 0;
 +	while (!CheckTimer(end))
 +	{
-+		usleep(5000);
 +		uint32_t time = video_scaler_time();
-+		if (time != before) changed = true;
-+		if (!changed || !is_15khz(rate_of(time, lines))) steady = 0;
-+		else if (!steady) steady = GetTimer(STEADY_MS);
-+		else if (CheckTimer(steady)) return true;
++		if (!(wanted ? near(time, wanted, off) : near(time, last, last / 100))) steady = 0;
++		else if (!steady) steady = GetTimer(steady_ms);
++		else if (CheckTimer(steady)) return time;
++		last = time;
++		usleep(5000);
 +	}
-+	printf("The scaler isn't at 15 kHz: no loading page.\n");
-+	return false;
++	return 0;
 +}
 +
 +static void mode_back()
 +{
 +	video_set_for_now(NULL);
 +	user_io_send_buttons(1);
++}
++
++// Puts the scaler into a 15 kHz mode and proves it. The time of a picture alone doesn't: at 60 Hz it is almost the same in every mode. But
++// the core takes the new mode's size at once and its pixel clock only after the next command with the switches. In between, the old clock
++// draws the new picture, so its time tells how many dots that has: 209600 with 262 lines, where the smallest ordinary mode has 420000.
++// With that size and then the exact time of ours the clock is ours as well.
++static bool to_15khz(bool pal)
++{
++	int dots = video_dots();
++	uint32_t before = wait_for_time(0, 0, OLD_MS);
++	if (!before || dots <= 0)
++	{
++		printf("The scaler's picture can't be measured: no loading page.\n");
++		return false;
++	}
++	video_set_for_now(pal ? MODE_50HZ : MODE_60HZ);
++	int new_dots = video_dots();
++	uint32_t between = (uint32_t)((uint64_t)before * new_dots / dots);
++	page_time = (uint32_t)(new_dots * 100000ULL / MODE_KHZ);
++	modes = video_modes_sent();
++	uint32_t time = 0;
++	bool sure = new_dots == (pal ? 312 : 262) * 800 && dots > new_dots * 3 / 2;
++	if (sure) time = wait_for_time(between, between / 50, OLD_MS);
++	printf("Scaler: %d dots took %u, %d dots at the same clock %u, expected %u\n", dots, before, new_dots, time, between);
++	if (time)
++	{
++		user_io_send_buttons(1);
++		if (wait_for_time(page_time, TIME_OFF, STEADY_MS)) return true;
++	}
++	printf("The scaler isn't at 15 kHz: no loading page.\n");
++	mode_back();
++	return false;
 +}
 +
 +// A CRT gets the picture by way of the scaler, which has to run at 15 kHz before it reaches the analog output. An HDMI screen on
@@ -1003,15 +1037,9 @@ index 0000000..05279f3
 +	if (other_mode)
 +	{
 +		bool pal = note.height == 288;
-+		if (video_is_direct() || cfg.forced_scandoubler || cfg.fb_terminal != 2 || video_hdmi_answers()) return false;
++		if (video_is_direct() || cfg.forced_scandoubler || cfg.fb_terminal != 2 || cfg.vrr_mode || video_hdmi_answers()) return false;
 +		if (note.width != 640 || (note.height != 240 && !pal)) return false;
-+		uint32_t before = video_scaler_time();
-+		video_set_for_now(pal ? MODE_50HZ : MODE_60HZ);
-+		if (!at_15khz(pal ? 312 : 262, before))
-+		{
-+			mode_back();
-+			return false;
-+		}
++		if (!to_15khz(pal)) return false;
 +	}
 +	int width, height;
 +	video_get_size(&width, &height);
@@ -1026,30 +1054,35 @@ index 0000000..05279f3
 +	spi_uio_cmd16(UIO_SET_FBUF, 0);
 +	if (other_mode) mode_back();
 +	if (!other_mode || !readings) return;
-+	printf("Loading page: %u to %u Hz, %u readings.\n", lowest, highest, readings);
++	printf("Loading page: a picture took %u to %u, expected %u, %u readings.\n", lowest, highest, page_time, readings);
 +	FILE *f = access(RATES_FILE, F_OK) ? NULL : fopen(RATES_FILE, "a");
 +	if (!f) return;
-+	fprintf(f, "%u %u %u\n", lowest, highest, readings);
++	fprintf(f, "%u %u %u %u\n", lowest, highest, page_time, readings);
 +	fclose(f);
 +}
 +
-+// Looks at the rate for as long as a CRT has the page, and takes the page away should it ever be wrong.
++// For as long as a CRT has the page: the scaler was given no other mode since ours was proven, and its pictures still take the same
++// time. Takes the page away should that ever be wrong. While MiSTer is busy with a long file nobody looks, but nobody gives the
++// scaler another mode then either.
 +static bool page_right()
 +{
 +	if (!other_mode) return true;
-+	note_t note;
 +	uint32_t time = video_scaler_time();
-+	if (!time) time = video_scaler_time();          // not measured isn't wrong yet
-+	uint32_t hz = read_note(&note) ? rate_of(time, note.height == 288 ? 312 : 262) : 0;
-+	if (!readings++ || hz < lowest) lowest = hz;
-+	if (hz > highest) highest = hz;
-+	if (is_15khz(hz)) return true;
++	if (!time)          // not measured isn't wrong yet
++	{
++		usleep(20000);
++		time = video_scaler_time();
++	}
++	if (!readings++ || time < lowest) lowest = time;
++	if (time > highest) highest = time;
++	bool same = modes == video_modes_sent();
++	if (same && near(time, page_time, TIME_OFF)) return true;
 +	page_off();
 +	loading = OFF;
 +	FILE *f = fopen(WRONG_FILE, "w");
 +	if (f)
 +	{
-+		fprintf(f, "%u\n", hz);
++		fprintf(f, "%u %u %d\n", time, page_time, same);
 +		fclose(f);
 +	}
 +	return false;
@@ -1468,7 +1501,7 @@ index 59a79a2..0f8fb62 100644
  
  			name = user_io_create_config_name();
 diff --git a/video.cpp b/video.cpp
-index 4ab0228..959f01f 100644
+index 4ab0228..617cb44 100644
 --- a/video.cpp
 +++ b/video.cpp
 @@ -28,6 +28,7 @@
@@ -1503,7 +1536,24 @@ index 4ab0228..959f01f 100644
  		{
  			raw_edid_mfg_id_valid = false;
  			return 0;
-@@ -2525,7 +2534,7 @@ static void fb_init()
+@@ -2305,6 +2314,8 @@ static void set_vrr_mode()
+ 	if (is_menu()) use_vrr = 0;
+ }
+ 
++static int modes_sent = 0;
++
+ static void video_set_mode(vmode_custom_t *v, double Fpix)
+ {
+ 	PROFILE_FUNCTION();
+@@ -2371,6 +2382,7 @@ static void video_set_mode(vmode_custom_t *v, double Fpix)
+ 	}
+ 
+ 	printf("Send HDMI parameters:\n");
++	modes_sent++;
+ 	spi_uio_cmd_cont(UIO_SET_VIDEO);
+ 	printf("video: ");
+ 	for (int i = 1; i <= 8; i++)
+@@ -2525,7 +2537,7 @@ static void fb_init()
  			printf("Unable to mmap FB!\n");
  		}
  	}
@@ -1512,7 +1562,7 @@ index 4ab0228..959f01f 100644
  }
  
  // Structure to hold DAC configuration
-@@ -3488,6 +3497,7 @@ void video_mode_adjust(bool force)
+@@ -3488,6 +3500,7 @@ void video_mode_adjust(bool force)
  {
  	static bool rep_force = false;
  	if (force) rep_force = true;
@@ -1520,7 +1570,7 @@ index 4ab0228..959f01f 100644
  
  	VideoInfo video_info = current_video_info;
  
-@@ -3637,6 +3647,7 @@ static void fb_write_module_params()
+@@ -3637,6 +3650,7 @@ static void fb_write_module_params()
  	int width = con_width;
  	int height = con_height;
  	int font = !con_crt ? 0 : (height < 400) ? 8 : 16;
@@ -1528,7 +1578,7 @@ index 4ab0228..959f01f 100644
  
  	offload_add_work([=]
  	{
-@@ -3660,6 +3671,12 @@ void video_fb_enable(int enable, int n)
+@@ -3660,6 +3674,12 @@ void video_fb_enable(int enable, int n)
  {
  	PROFILE_FUNCTION();
  
@@ -1541,7 +1591,7 @@ index 4ab0228..959f01f 100644
  	if (fb_base)
  	{
  		int res = spi_uio_cmd_cont(UIO_SET_FBUF);
-@@ -4510,6 +4527,39 @@ void video_cmd(char *cmd)
+@@ -4510,6 +4530,52 @@ void video_cmd(char *cmd)
  	}
  }
  
@@ -1572,6 +1622,19 @@ index 4ab0228..959f01f 100644
 +	return time;
 +}
 +
++int video_dots()
++{
++	int across = 0, down = 0;
++	for (int i = 1; i <= 4; i++)
++	{
++		across += v_cur.item[i];
++		down += v_cur.item[i + 4];
++	}
++	return across * down;
++}
++
++int video_modes_sent() { return modes_sent; }
++
 +void video_get_size(int *width, int *height)
 +{
 +	*width = v_cur.item[1];
@@ -1582,7 +1645,7 @@ index 4ab0228..959f01f 100644
  {
  	vmode_custom_t v = {};
 diff --git a/video.h b/video.h
-index b41f92b..980ff6e 100644
+index b41f92b..32b135d 100644
 --- a/video.h
 +++ b/video.h
 @@ -35,6 +35,8 @@ struct VideoInfo
@@ -1594,13 +1657,15 @@ index b41f92b..980ff6e 100644
  bool  video_audio_96k();
  
  void  video_init();
-@@ -73,6 +75,9 @@ void video_menu_bg(int n, int idle = 0);
+@@ -73,6 +75,11 @@ void video_menu_bg(int n, int idle = 0);
  int video_bg_has_picture();
  int video_chvt(int num);
  void video_cmd(char *cmd);
 +void video_set_for_now(const char *mode);        // a modeline until the call with NULL
 +uint32_t video_scaler_time();                    // of one picture that the scaler puts out, measured in the core, in 10 ns. 0: it can't tell
 +void video_get_size(int *width, int *height);
++int video_dots();                                // of one picture in the scaler's mode, with the blanking
++int video_modes_sent();                          // how often the scaler was given a mode
  void video_mode_cmd(char *cmd);
  
  void video_core_description(char *str, size_t len);

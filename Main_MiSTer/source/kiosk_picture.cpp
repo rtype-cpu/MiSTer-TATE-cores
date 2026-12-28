@@ -27,7 +27,10 @@
 #define LOOK_MS     50
 #define FRAME       0x20000000      // where the scaler puts the core's pictures, also while it shows ours (scaler.h)
 #define FRAME_SIZE  (2048 * 3 * 1024)
-#define RATE_MS     300             // without it by then the CRT stays black
+#define OLD_MS      30              // some pictures at the clock from before
+#define RATE_MS     300             // for each step: without it by then the CRT stays black
+#define TIME_OFF    400             // of a picture's time in 10 ns. Ours is 1665210 or 1982998, the nearest ordinary modes 1666667 and 2000000
+#define MODE_KHZ    12587           // the pixel clock of both
 #define MODE_60HZ   "640,30,60,70,240,4,4,14,12587"        // both 15.73 kHz
 #define MODE_50HZ   "640,30,60,70,288,6,4,14,12587"
 
@@ -158,7 +161,9 @@ void kiosk_picture_poll()
 static enum { UNKNOWN, WAITING, SHOWN, HOLDING, OFF } loading = UNKNOWN;
 static bool other_mode = false;
 static bool ended = false;
-static uint32_t lowest = 0, highest = 0, readings = 0;
+static uint32_t lowest = 0, highest = 0, readings = 0;     // of the picture's time while a CRT has the page
+static uint32_t page_time = 0;                              // what it has to be
+static int modes = 0;
 
 static bool loading_asked(bool *crt, bool *page, bool *much)
 {
@@ -181,33 +186,62 @@ static void loading_note(int read, int sent)
 	if (!fclose(f) && written) rename(KIOSK_LOADING_FILE ".new", KIOSK_LOADING_FILE);
 }
 
-static uint32_t rate_of(uint32_t time, int lines) { return time ? (uint32_t)(lines * 100000000LL / time) : 0; }
-static bool is_15khz(uint32_t hz) { return hz >= 15600 && hz <= 15900; }
+static bool near(uint32_t time, uint32_t wanted, uint32_t off) { return time && time + off >= wanted && time <= wanted + off; }
 
-// The core starts the scaler's new pixel clock only after the next command with the switches, so they are sent once before the
-// analog output changes over. Until then the new lines run at the old clock, which is far from 15 kHz.
-static bool at_15khz(int lines, uint32_t before)
+// Waits until the scaler's pictures have taken the wanted time for a while, 0: any time that stays the same. Returns the last time, 0 when
+// it doesn't get there.
+static uint32_t wait_for_time(uint32_t wanted, uint32_t off, int steady_ms)
 {
-	bool changed = false;            // the time from before the change may look right, and stays while no new picture comes
-	user_io_send_buttons(1);
 	unsigned long end = GetTimer(RATE_MS), steady = 0;
+	uint32_t last = 0;
 	while (!CheckTimer(end))
 	{
-		usleep(5000);
 		uint32_t time = video_scaler_time();
-		if (time != before) changed = true;
-		if (!changed || !is_15khz(rate_of(time, lines))) steady = 0;
-		else if (!steady) steady = GetTimer(STEADY_MS);
-		else if (CheckTimer(steady)) return true;
+		if (!(wanted ? near(time, wanted, off) : near(time, last, last / 100))) steady = 0;
+		else if (!steady) steady = GetTimer(steady_ms);
+		else if (CheckTimer(steady)) return time;
+		last = time;
+		usleep(5000);
 	}
-	printf("The scaler isn't at 15 kHz: no loading page.\n");
-	return false;
+	return 0;
 }
 
 static void mode_back()
 {
 	video_set_for_now(NULL);
 	user_io_send_buttons(1);
+}
+
+// Puts the scaler into a 15 kHz mode and proves it. The time of a picture alone doesn't: at 60 Hz it is almost the same in every mode. But
+// the core takes the new mode's size at once and its pixel clock only after the next command with the switches. In between, the old clock
+// draws the new picture, so its time tells how many dots that has: 209600 with 262 lines, where the smallest ordinary mode has 420000.
+// With that size and then the exact time of ours the clock is ours as well.
+static bool to_15khz(bool pal)
+{
+	int dots = video_dots();
+	uint32_t before = wait_for_time(0, 0, OLD_MS);
+	if (!before || dots <= 0)
+	{
+		printf("The scaler's picture can't be measured: no loading page.\n");
+		return false;
+	}
+	video_set_for_now(pal ? MODE_50HZ : MODE_60HZ);
+	int new_dots = video_dots();
+	uint32_t between = (uint32_t)((uint64_t)before * new_dots / dots);
+	page_time = (uint32_t)(new_dots * 100000ULL / MODE_KHZ);
+	modes = video_modes_sent();
+	uint32_t time = 0;
+	bool sure = new_dots == (pal ? 312 : 262) * 800 && dots > new_dots * 3 / 2;
+	if (sure) time = wait_for_time(between, between / 50, OLD_MS);
+	printf("Scaler: %d dots took %u, %d dots at the same clock %u, expected %u\n", dots, before, new_dots, time, between);
+	if (time)
+	{
+		user_io_send_buttons(1);
+		if (wait_for_time(page_time, TIME_OFF, STEADY_MS)) return true;
+	}
+	printf("The scaler isn't at 15 kHz: no loading page.\n");
+	mode_back();
+	return false;
 }
 
 // A CRT gets the picture by way of the scaler, which has to run at 15 kHz before it reaches the analog output. An HDMI screen on
@@ -220,15 +254,9 @@ static bool loading_show(bool crt)
 	if (other_mode)
 	{
 		bool pal = note.height == 288;
-		if (video_is_direct() || cfg.forced_scandoubler || cfg.fb_terminal != 2 || video_hdmi_answers()) return false;
+		if (video_is_direct() || cfg.forced_scandoubler || cfg.fb_terminal != 2 || cfg.vrr_mode || video_hdmi_answers()) return false;
 		if (note.width != 640 || (note.height != 240 && !pal)) return false;
-		uint32_t before = video_scaler_time();
-		video_set_for_now(pal ? MODE_50HZ : MODE_60HZ);
-		if (!at_15khz(pal ? 312 : 262, before))
-		{
-			mode_back();
-			return false;
-		}
+		if (!to_15khz(pal)) return false;
 	}
 	int width, height;
 	video_get_size(&width, &height);
@@ -243,30 +271,35 @@ static void page_off()
 	spi_uio_cmd16(UIO_SET_FBUF, 0);
 	if (other_mode) mode_back();
 	if (!other_mode || !readings) return;
-	printf("Loading page: %u to %u Hz, %u readings.\n", lowest, highest, readings);
+	printf("Loading page: a picture took %u to %u, expected %u, %u readings.\n", lowest, highest, page_time, readings);
 	FILE *f = access(RATES_FILE, F_OK) ? NULL : fopen(RATES_FILE, "a");
 	if (!f) return;
-	fprintf(f, "%u %u %u\n", lowest, highest, readings);
+	fprintf(f, "%u %u %u %u\n", lowest, highest, page_time, readings);
 	fclose(f);
 }
 
-// Looks at the rate for as long as a CRT has the page, and takes the page away should it ever be wrong.
+// For as long as a CRT has the page: the scaler was given no other mode since ours was proven, and its pictures still take the same
+// time. Takes the page away should that ever be wrong. While MiSTer is busy with a long file nobody looks, but nobody gives the
+// scaler another mode then either.
 static bool page_right()
 {
 	if (!other_mode) return true;
-	note_t note;
 	uint32_t time = video_scaler_time();
-	if (!time) time = video_scaler_time();          // not measured isn't wrong yet
-	uint32_t hz = read_note(&note) ? rate_of(time, note.height == 288 ? 312 : 262) : 0;
-	if (!readings++ || hz < lowest) lowest = hz;
-	if (hz > highest) highest = hz;
-	if (is_15khz(hz)) return true;
+	if (!time)          // not measured isn't wrong yet
+	{
+		usleep(20000);
+		time = video_scaler_time();
+	}
+	if (!readings++ || time < lowest) lowest = time;
+	if (time > highest) highest = time;
+	bool same = modes == video_modes_sent();
+	if (same && near(time, page_time, TIME_OFF)) return true;
 	page_off();
 	loading = OFF;
 	FILE *f = fopen(WRONG_FILE, "w");
 	if (f)
 	{
-		fprintf(f, "%u\n", hz);
+		fprintf(f, "%u %u %d\n", time, page_time, same);
 		fclose(f);
 	}
 	return false;
