@@ -19,7 +19,7 @@ index ad70709..01c7053 100644
  }
  
 diff --git a/fpga_io.cpp b/fpga_io.cpp
-index 34a0bd8..2115eec 100644
+index 34a0bd8..6e32ae7 100644
 --- a/fpga_io.cpp
 +++ b/fpga_io.cpp
 @@ -17,6 +17,7 @@
@@ -38,7 +38,15 @@ index 34a0bd8..2115eec 100644
  	OsdDisable();
  	static char path[1024];
  	int ret = 0;
-@@ -604,6 +606,7 @@ int fpga_get_hdmi_int()
+@@ -453,6 +455,7 @@ int fpga_load_rbf(const char *name, const char *cfg, const char *xml)
+ 		snprintf(error,4096,"%s\nNot Found", name);
+ 		printf("Couldn't open file %s\n", path);
+ 		Info(error,5000);
++		kiosk_loading_stays();
+ 		return -1;
+ 	}
+ 	else
+@@ -604,6 +607,7 @@ int fpga_get_hdmi_int()
  
  void reboot(int cold)
  {
@@ -46,7 +54,7 @@ index 34a0bd8..2115eec 100644
  	ide_flush();
  	sync();
  	fpga_core_reset(1);
-@@ -637,6 +640,7 @@ char *getappname()
+@@ -637,6 +641,7 @@ char *getappname()
  
  void app_restart(const char *path, const char *xml, const char *exe)
  {
@@ -793,10 +801,10 @@ index 0000000..8194d5c
 +#endif
 diff --git a/kiosk_picture.cpp b/kiosk_picture.cpp
 new file mode 100644
-index 0000000..784588a
+index 0000000..6a1e76e
 --- /dev/null
 +++ b/kiosk_picture.cpp
-@@ -0,0 +1,429 @@
+@@ -0,0 +1,438 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <strings.h>
@@ -961,6 +969,7 @@ index 0000000..784588a
 +static enum { UNKNOWN, WAITING, SHOWN, HOLDING, OFF } loading = UNKNOWN;
 +static bool other_mode = false;
 +static bool ended = false;
++static bool left_mode = false;                              // the page is gone and the scaler still has its mode
 +static uint32_t lowest = 0, highest = 0, readings = 0;     // of the picture's time while a CRT has the page
 +static uint32_t page_time = 0;                              // what it has to be
 +static int modes = 0;
@@ -1087,13 +1096,20 @@ index 0000000..784588a
 +	crt_back();
 +	spi_uio_cmd16(UIO_SET_FBUF, 0);
 +	if (ended) unlink(KIOSK_LOADING_FILE);
++	left_mode = true;
 +	return true;
++}
++
++void kiosk_loading_stays()
++{
++	if (left_mode) mode_back();
 +}
 +
 +void kiosk_loading_new_mode()
 +{
 +	// An HDMI screen was plugged in, or somebody asked for a mode.
 +	if (kiosk_loading_off()) printf("The scaler gets another mode: the loading page goes.\n");
++	left_mode = false;
 +}
 +
 +static void page_off()
@@ -1182,11 +1198,11 @@ index 0000000..784588a
 +	unlink(KIOSK_LOADING_FILE);
 +}
 +
-+// The core has put out a new picture and it isn't black.
++// The core has put out two new pictures in a row that aren't black. A single one can be what the ROMs left in its memory.
 +static bool game_draws()
 +{
 +	static uint8_t *frame = NULL;
-+	static int number = -1;
++	static int number = -1, good = 0;
 +	if (!frame) frame = (uint8_t *)shmem_map(FRAME, FRAME_SIZE);
 +	if (!frame) return true;
 +
@@ -1204,7 +1220,8 @@ index 0000000..784588a
 +		memcpy(line, frame + first + y * stride, width);
 +		for (int x = 0; x < width; x++) lit += line[x] > 48;
 +	}
-+	return lit > width * rows / 250;
++	good = lit > width * rows / 250 ? good + 1 : 0;
++	return good >= 2;
 +}
 +
 +bool kiosk_loading_holds() { return loading == HOLDING; }
@@ -1228,10 +1245,10 @@ index 0000000..784588a
 +}
 diff --git a/kiosk_picture.h b/kiosk_picture.h
 new file mode 100644
-index 0000000..112f75b
+index 0000000..62e34b6
 --- /dev/null
 +++ b/kiosk_picture.h
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,44 @@
 +#ifndef KIOSK_PICTURE_H
 +#define KIOSK_PICTURE_H
 +
@@ -1272,6 +1289,8 @@ index 0000000..112f75b
 +void kiosk_loading_new_mode();
 +// The same before a core is loaded or the MiSTer restarts. True when a CRT had the page.
 +bool kiosk_loading_off();
++// After that, when there was no core to load and the game goes on: the scaler gets the mode from before the page.
++void kiosk_loading_stays();
 +
 +#endif
 diff --git a/kiosk_turned.cpp b/kiosk_turned.cpp
@@ -1509,7 +1528,7 @@ index ad5c0ff..0ee2022 100644
  
  mgl_struct* mgl_parse(const char *xml);
 diff --git a/user_io.cpp b/user_io.cpp
-index 59a79a2..0f8fb62 100644
+index 59a79a2..0bfecd4 100644
 --- a/user_io.cpp
 +++ b/user_io.cpp
 @@ -42,6 +42,9 @@
@@ -1552,6 +1571,17 @@ index 59a79a2..0f8fb62 100644
  			}
  
  			name = user_io_create_config_name();
+@@ -3099,7 +3108,10 @@ void user_io_send_buttons(char force)
+ 			if (sz & 0x4000) sz++;
+ 			else sz = 0x4000;
+ 			sdram_sz(sz);
++			key_map = map;            // a CRT that has the loading page is switched away first, which comes back here
+ 			fpga_load_rbf(name);
++			user_io_send_buttons(1);  // there is no such core
++			return;
+ 		}
+ 
+ 		//special reset for some cores
 diff --git a/video.cpp b/video.cpp
 index 4ab0228..26cf925 100644
 --- a/video.cpp

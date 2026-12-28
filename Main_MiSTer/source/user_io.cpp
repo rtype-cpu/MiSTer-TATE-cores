@@ -3108,7 +3108,10 @@ void user_io_send_buttons(char force)
 			if (sz & 0x4000) sz++;
 			else sz = 0x4000;
 			sdram_sz(sz);
+			key_map = map;            // a CRT that has the loading page is switched away first, which comes back here
 			fpga_load_rbf(name);
+			user_io_send_buttons(1);  // there is no such core
+			return;
 		}
 
 		//special reset for some cores

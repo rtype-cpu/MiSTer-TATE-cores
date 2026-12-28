@@ -455,6 +455,7 @@ int fpga_load_rbf(const char *name, const char *cfg, const char *xml)
 		snprintf(error,4096,"%s\nNot Found", name);
 		printf("Couldn't open file %s\n", path);
 		Info(error,5000);
+		kiosk_loading_stays();
 		return -1;
 	}
 	else

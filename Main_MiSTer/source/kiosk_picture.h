@@ -38,5 +38,7 @@ bool kiosk_loading_holds();
 void kiosk_loading_new_mode();
 // The same before a core is loaded or the MiSTer restarts. True when a CRT had the page.
 bool kiosk_loading_off();
+// After that, when there was no core to load and the game goes on: the scaler gets the mode from before the page.
+void kiosk_loading_stays();
 
 #endif

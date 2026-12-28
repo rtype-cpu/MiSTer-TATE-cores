@@ -162,6 +162,7 @@ void kiosk_picture_poll()
 static enum { UNKNOWN, WAITING, SHOWN, HOLDING, OFF } loading = UNKNOWN;
 static bool other_mode = false;
 static bool ended = false;
+static bool left_mode = false;                              // the page is gone and the scaler still has its mode
 static uint32_t lowest = 0, highest = 0, readings = 0;     // of the picture's time while a CRT has the page
 static uint32_t page_time = 0;                              // what it has to be
 static int modes = 0;
@@ -288,13 +289,20 @@ bool kiosk_loading_off()
 	crt_back();
 	spi_uio_cmd16(UIO_SET_FBUF, 0);
 	if (ended) unlink(KIOSK_LOADING_FILE);
+	left_mode = true;
 	return true;
+}
+
+void kiosk_loading_stays()
+{
+	if (left_mode) mode_back();
 }
 
 void kiosk_loading_new_mode()
 {
 	// An HDMI screen was plugged in, or somebody asked for a mode.
 	if (kiosk_loading_off()) printf("The scaler gets another mode: the loading page goes.\n");
+	left_mode = false;
 }
 
 static void page_off()
@@ -383,11 +391,11 @@ static void loading_finish()
 	unlink(KIOSK_LOADING_FILE);
 }
 
-// The core has put out a new picture and it isn't black.
+// The core has put out two new pictures in a row that aren't black. A single one can be what the ROMs left in its memory.
 static bool game_draws()
 {
 	static uint8_t *frame = NULL;
-	static int number = -1;
+	static int number = -1, good = 0;
 	if (!frame) frame = (uint8_t *)shmem_map(FRAME, FRAME_SIZE);
 	if (!frame) return true;
 
@@ -405,7 +413,8 @@ static bool game_draws()
 		memcpy(line, frame + first + y * stride, width);
 		for (int x = 0; x < width; x++) lit += line[x] > 48;
 	}
-	return lit > width * rows / 250;
+	good = lit > width * rows / 250 ? good + 1 : 0;
+	return good >= 2;
 }
 
 bool kiosk_loading_holds() { return loading == HOLDING; }
