@@ -6,7 +6,7 @@
 General Public License, version 3, like the original (`source/LICENSE`).
 
 - Based on Main_MiSTer commit `161b4ef94d3ec1ce48c3ea1af2b44683ab81b256` (2026-12-22)
-- Modified on 2026-12-23, 2026-12-24 and 2026-12-25
+- Modified on 2026-12-23, 2026-12-24, 2026-12-25 and 2026-12-28
 - `source/`: the complete source, without the original's `releases` folder of ready-made programs
 - `changes.diff`: the changes against that commit
 
@@ -20,10 +20,10 @@ General Public License, version 3, like the original (`source/LICENSE`).
 | `kiosk_input.cpp`, `kiosk_input.h` | new: when the controls were last used in a game, for the attract mode of TATE Arcade; a game kept silent until then |
 | `kiosk_picture.cpp`, `kiosk_picture.h` | new: the picture of the game list, or black, shows from the moment the menu core runs, instead of its noise; what has to be on the card is written before a core is loaded; the list's loading page shows while a game's ROMs are copied, on a CRT by way of the scaler at 15 kHz |
 | `menu.cpp` | the menu stays closed while the lock is on; MiSTer's messages stay off the game list, and its loading box off a game that starts: `kiosk_picture.cpp` gets its progress |
-| `user_io.cpp` | after a core's settings are loaded, the rotation option is set for such a game, and the options an MRA names in `<kiosk_flip>`; saved settings keep the user's values; the status bit that shows the framebuffer stays on while its picture is held |
+| `user_io.cpp` | after a core's settings are loaded, the rotation option is set for such a game, and the options an MRA names in `<kiosk_flip>`; saved settings keep the user's values; the status bit that shows the framebuffer stays on while its picture is held; a core loaded again with Win+Shift and the reset button comes after a CRT has left the loading page |
 | `input.cpp` | the menu button does nothing while the lock is on; Start is watched; `kiosk_fb` in `/dev/MiSTer_cmd`; every use of the controls is passed to `kiosk_input.cpp`; `load_core` goes through `kiosk.cpp` |
 | `support/arcade/mra_loader.cpp`, `support/arcade/mra_loader.h` | tells whether a game has a save file |
-| `fpga_io.cpp` | calls `kiosk_picture.cpp` when a core has been loaded |
+| `fpga_io.cpp` | calls `kiosk_picture.cpp` before a core is loaded or the MiSTer restarts, and when a core has been loaded |
 | `video.cpp`, `video.h` | the framebuffer stays on and keeps its picture while `kiosk_picture.cpp` holds it; another output size for a while; tells whether an HDMI screen answered when MiSTer read its data |
 | `audio.cpp` | no sound while a game is kept silent; the volume the user set stays as it is |
 
@@ -44,11 +44,12 @@ With the Arm GNU toolchain 10.2-2020.11 (`arm-none-linux-gnueabihf`) in the PATH
 
 The result is `bin/MiSTer`; the release holds it as `vertical_menus/tate_arcade/MiSTer_kiosk`. The build puts its date and
 time into the program, so the checksum differs from build to build. To get the released file itself, set both to the ones of
-its build: `VDATE` comes from the `date` command (`261225`), and the compiler takes its time from
-`SOURCE_DATE_EPOCH=1798212409` (2026-12-25 15:26:49 UTC). The released file's sha256:
+its build: `VDATE` comes from the `date` command (`261228`), and the compiler takes its time from
+`SOURCE_DATE_EPOCH=1798462710` (2026-12-28 12:58:30 UTC). The released file's sha256:
 
-    31442b58a781fdaf5d9f77d3d9cc9bc0cbb486578565962c0b4ae4c46ebef355
+    ceb859551565a923389c9082244450dc717469c0d564348f4d1efff56dadd471
 
-It is part of TATE Arcade from MiSTer-TATE 1.8.0 on. The program of 1.7.0 has the source of commit
+It is part of TATE Arcade from MiSTer-TATE 1.8.2 on. The program of 1.8.0 and 1.8.1 has the source of commit
+[b30f448](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/b30f448/Main_MiSTer), the one of 1.7.0 has the source of commit
 [7955363](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/7955363/Main_MiSTer), the one of 1.4.0 to 1.6.0 that of commit
 [1015b2d](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/1015b2d/Main_MiSTer).
