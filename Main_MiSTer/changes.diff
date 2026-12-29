@@ -163,19 +163,20 @@ index 34a0bd8..6e32ae7 100644
  	sync();
  	fpga_core_reset(1);
 diff --git a/input.cpp b/input.cpp
-index 0965a6a..a2bd25c 100644
+index 0965a6a..843faba 100644
 --- a/input.cpp
 +++ b/input.cpp
-@@ -23,6 +23,8 @@
+@@ -23,6 +23,9 @@
  #include "autofire.h"
  #include "user_io.h"
  #include "menu.h"
 +#include "kiosk.h"
 +#include "kiosk_input.h"
++#include "kiosk_coin.h"
  #include "hardware.h"
  #include "cfg.h"
  #include "fpga_io.h"
-@@ -2014,6 +2016,7 @@ uint32_t build_autofire_mask(int player)
+@@ -2014,6 +2017,7 @@ uint32_t build_autofire_mask(int player)
  
  static void joy_digital(int jnum, uint32_t mask, uint32_t code, char press, int bnum, int dont_save = 0)
  {
@@ -183,7 +184,7 @@ index 0965a6a..a2bd25c 100644
  	int num = jnum - 1;
  	if (num < NUMPLAYERS)
  	{
-@@ -3050,6 +3053,7 @@ static void input_cb(struct input_event *ev, struct input_absinfo *absinfo, int
+@@ -3050,6 +3054,7 @@ static void input_cb(struct input_event *ev, struct input_absinfo *absinfo, int
  		input[dev].has_mmap++;
  	}
  
@@ -191,7 +192,7 @@ index 0965a6a..a2bd25c 100644
  	if (!input[dev].has_map)
  	{
  		if (input[dev].quirk == QUIRK_PDSP || input[dev].quirk == QUIRK_MSSP)
-@@ -5081,6 +5085,22 @@ static void ffb_poll()
+@@ -5081,6 +5086,22 @@ static void ffb_poll()
  	}
  }
  
@@ -214,7 +215,7 @@ index 0965a6a..a2bd25c 100644
  int input_test(int getchar)
  {
  	PROFILE_FUNCTION();
-@@ -5604,6 +5624,7 @@ int input_test(int getchar)
+@@ -5604,6 +5625,7 @@ int input_test(int getchar)
  				printf("opened %d(%2d): %s (%04x:%04x:%08x) %d \"%s\" \"%s\"\n", i, input[i].bind, input[i].devname, input[i].vid, input[i].pid, input[i].unique_hash, input[i].quirk, input[i].id, input[i].name);
  				restore_player(i);
  				setup_deadzone(&ev, i);
@@ -222,7 +223,7 @@ index 0965a6a..a2bd25c 100644
  			}
  			unflag_players();
  		}
-@@ -5739,6 +5760,7 @@ int input_test(int getchar)
+@@ -5739,6 +5761,7 @@ int input_test(int getchar)
  									wiimote_input_process(i, dev, ev, input_cb);
  									continue;
  								}
@@ -230,7 +231,7 @@ index 0965a6a..a2bd25c 100644
  
  								if (input[i].quirk == QUIRK_DS4TOUCH && ev.type == EV_KEY)
  								{
-@@ -6185,6 +6207,7 @@ int input_test(int getchar)
+@@ -6185,6 +6208,7 @@ int input_test(int getchar)
  						uint8_t data[4] = {};
  						if (read(pool[i].fd, data, sizeof(data)))
  						{
@@ -238,7 +239,7 @@ index 0965a6a..a2bd25c 100644
  							int edev = i;
  							int dev = i;
  							if (input[i].bind >= 0) edev = input[i].bind; // mouse to event
-@@ -6276,12 +6299,9 @@ int input_test(int getchar)
+@@ -6276,12 +6300,9 @@ int input_test(int getchar)
  					cmd[len] = 0;
  					printf("MiSTer_cmd: %s\n", cmd);
  					if (!strncmp(cmd, "fb_cmd", 6)) video_cmd(cmd);
@@ -253,6 +254,15 @@ index 0965a6a..a2bd25c 100644
  					else if (!strncmp(cmd, "screenshot", 10))
  					{
  						char *p = cmd + 10;
+@@ -6425,7 +6446,7 @@ int input_poll(int getchar)
+ 	if (grabbed)
+ 	{
+ 		for (int i = 0; i < NUMPLAYERS; i++) {
+-			joy_mask[i] = joy_mask[i] | autofire_mask[i];
++			joy_mask[i] = kiosk_coin(i, joy_mask[i] | autofire_mask[i]);
+ 			int newdir = (joy_mask[i] & 0xF) | (joy_mask_prev[i] & 0xF);
+ 			if (joy_mask[i] != joy_mask_prev[i])
+ 			{
 diff --git a/kiosk.cpp b/kiosk.cpp
 new file mode 100644
 index 0000000..2b25cb4
@@ -711,6 +721,199 @@ index 0000000..6de388e
 +void kiosk_box_open();
 +// share: how full the bar is, 0 to 1. Without a second text there is no bar and the first is in the middle.
 +void kiosk_box_draw(const char *text, const char *below = 0, float share = 0);
++
++#endif
+diff --git a/kiosk_coin.cpp b/kiosk_coin.cpp
+new file mode 100644
+index 0000000..bd7f2ae
+--- /dev/null
++++ b/kiosk_coin.cpp
+@@ -0,0 +1,168 @@
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "hardware.h"
++#include "input.h"
++#include "user_io.h"
++#include "support.h"
++#include "kiosk_coin.h"
++
++#define COIN_MS     100      // how long a coin is in the slot
++#define GAP_MS      300      // from there until the next coin or Start: the game has to count it
++#define START_MS    150      // how long Start is pressed
++#define QUIET_MS    5000     // a button that is Start and something else puts a coin in only when nobody has played for this long
++#define DIRECTIONS  4        // the core's own buttons come after these in a mask
++
++// When Start is pressed, from its first press on. Some games change to another screen after the coin and don't look at Start until
++// it is there. Once the player does something else, the later ones are left out.
++// The file names the games with a screen to pick something on, where a later one would pick for the player.
++static const unsigned long start_at[] = { 0, 700, 2700 };
++#define STARTS      ((int)(sizeof(start_at) / sizeof(start_at[0])))
++
++enum step_t { IDLE, WAIT, COIN, GAP, START };
++struct player_t
++{
++	step_t step;
++	int coins, starts;           // still to come, and done
++	uint32_t before, start;
++	bool again;                  // the player pressed Start once more: that one goes to the game as it is
++	unsigned long end;
++};
++
++static player_t players[NUMPLAYERS];
++static uint32_t coin = 0, start_1 = 0, start_2 = 0, start_too = 0;
++static int coins_each = 0, starts_each = STARTS;
++static unsigned long slot_free = 0;      // one slot for all: two coins at once would count as one
++static unsigned long quiet = 0;
++
++static bool is_one_of(const char *name, const char *const *names)
++{
++	for (; *names; names++) if (!strcmp(name, *names)) return true;
++	return false;
++}
++
++static void find_buttons()
++{
++	static const char *const coins[] = { "coin", "coin1", "coin1p", "coinp1", "p1coin", "1pcoin", "coina", "coinl", "coinleft", NULL };
++	static const char *const first[] = { "start", "start1", "start1p", "startp1", "p1start", "p1starta", "1pstart", "1player", "p1", NULL };
++	static const char *const second[] = { "start2", "start2p", "startp2", "p2start", "p2startb", "2pstart", "2player", "p2", NULL };
++
++	const char *p = get_buttons(0);
++	for (uint32_t bit = 1u << DIRECTIONS; p && *p && bit; bit <<= 1)
++	{
++		char name[32] = {};
++		int len = 0;
++		for (; *p && *p != ',' && *p != ';'; p++)
++		{
++			if (!strchr(" ()", *p) && len < (int)sizeof(name) - 1) name[len++] = (*p >= 'A' && *p <= 'Z') ? *p + 32 : *p;
++		}
++		if (is_one_of(name, coins)) { if (!coin) coin = bit; }
++		else if (is_one_of(name, first)) start_1 |= bit;
++		else if (is_one_of(name, second)) start_2 |= bit;
++		else if (strstr(name, "start") && !strstr(name, "restart")) start_too |= bit;
++		if (*p != ',') break;
++		p++;
++	}
++}
++
++// "set name", coins (0: leave this game alone) and how often Start is pressed at most, for each game that differs.
++static void read_game()
++{
++	FILE *f = fopen(KIOSK_COIN_FILE, "r");
++	if (!f) return;
++	coins_each = 1;
++	int coins, starts;
++	char line[128], game[64];
++	while (fgets(line, sizeof(line), f))
++	{
++		int found = sscanf(line, "%63s %d %d", game, &coins, &starts);
++		if (found < 2 || strcasecmp(game, user_io_get_core_name())) continue;
++		coins_each = coins;
++		if (found == 3 && starts > 0 && starts < STARTS) starts_each = starts;
++	}
++	fclose(f);
++}
++
++static void begin(player_t &player, int number, uint32_t pressed)
++{
++	uint32_t start = pressed & (start_1 | start_2 | (CheckTimer(quiet) ? start_too : 0));
++	if (!start) return;
++	player.start = start & -start;
++	// A game for two that play in turns takes two coins for the second player's Start.
++	player.coins = coins_each * ((number || (player.start & start_2)) ? 2 : 1);
++	player.starts = 0;
++	player.again = false;
++	player.step = WAIT;
++}
++
++static uint32_t next(player_t &player, uint32_t mask, uint32_t pressed)
++{
++	if (player.step == START)
++	{
++		if (pressed & ~player.start)
++		{
++			player.step = IDLE;
++			return mask;
++		}
++		if (pressed) player.again = true;
++	}
++	if (!player.again) mask &= ~player.start;
++	switch (player.step)
++	{
++	case WAIT:
++		if (!CheckTimer(slot_free)) break;
++		player.step = COIN;
++		player.end = GetTimer(COIN_MS);
++		slot_free = GetTimer(COIN_MS + GAP_MS);
++		// fall through
++	case COIN:
++		if (!CheckTimer(player.end)) return mask | coin;
++		player.step = GAP;
++		player.end = GetTimer(GAP_MS);
++		slot_free = player.end;
++		break;
++	case GAP:
++		if (!CheckTimer(player.end)) break;
++		if (--player.coins > 0)
++		{
++			player.step = WAIT;
++			break;
++		}
++		player.step = START;
++		player.end = GetTimer(0);         // the first Start
++		// fall through
++	case START:
++		if (!CheckTimer(player.end + start_at[player.starts])) break;
++		if (!CheckTimer(player.end + start_at[player.starts] + START_MS)) return mask | player.start;
++		if (++player.starts >= starts_each) player.step = IDLE;
++		break;
++	default:
++		break;
++	}
++	return mask;
++}
++
++uint32_t kiosk_coin(int number, uint32_t mask)
++{
++	static bool known = false;
++	if (!known)
++	{
++		if (!mask) return mask;        // the names of the buttons are there by the time one is pressed
++		known = true;
++		if (is_arcade()) read_game();
++		if (coins_each > 0) find_buttons();
++	}
++	if (coins_each <= 0 || !coin) return mask;
++
++	player_t &player = players[number];
++	uint32_t pressed = mask & ~player.before;
++	player.before = mask;
++	if (user_io_osd_is_visible())
++	{
++		player.step = IDLE;
++		return mask;
++	}
++	if (player.step == IDLE && pressed) begin(player, number, pressed);
++	if (mask) quiet = GetTimer(QUIET_MS);
++	return player.step == IDLE ? mask : next(player, mask, pressed);
++}
+diff --git a/kiosk_coin.h b/kiosk_coin.h
+new file mode 100644
+index 0000000..7482b42
+--- /dev/null
++++ b/kiosk_coin.h
+@@ -0,0 +1,13 @@
++#ifndef KIOSK_COIN_H
++#define KIOSK_COIN_H
++
++#include <stdint.h>
++
++// While this file exists, Start puts a coin in first. The game list writes it. Each line: a game's set name and how many coins
++// its Start puts in, 0 for none. A game that isn't in it gets one.
++#define KIOSK_COIN_FILE "/tmp/kiosk_start_coin"
++
++// The buttons of a player as they go to the game. mask: as they are pressed.
++uint32_t kiosk_coin(int player, uint32_t mask);
 +
 +#endif
 diff --git a/kiosk_flip.cpp b/kiosk_flip.cpp

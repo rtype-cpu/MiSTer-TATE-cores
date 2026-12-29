@@ -21,10 +21,11 @@ General Public License, version 3, like the original (`source/LICENSE`).
 | `kiosk_turned.cpp`, `kiosk_turned.h` | new: which value of a core's rotation option leaves the picture unrotated |
 | `kiosk_flip.cpp`, `kiosk_flip.h` | new: the core options that turn a game's picture, named in the MRA by `<kiosk_flip>` |
 | `kiosk_input.cpp`, `kiosk_input.h` | new: when the controls were last used in a game, for the attract mode of TATE Arcade; a game kept silent until then |
+| `kiosk_coin.cpp`, `kiosk_coin.h` | new: Start puts a coin in first, while `/tmp/kiosk_start_coin` exists |
 | `kiosk_picture.cpp`, `kiosk_picture.h` | new: the picture of the game list, or black, shows from the moment the menu core runs, instead of its noise; what has to be on the card is written before a core is loaded; the list's loading page shows while a game's ROMs are copied, on a CRT by way of the scaler at 15 kHz |
 | `menu.cpp` | the menu stays closed while the lock is on; MiSTer's messages stay off the game list, and its loading box off a game that starts: `kiosk_picture.cpp` gets its progress |
 | `user_io.cpp` | after a core's settings are loaded, the rotation option is set for such a game, and the options an MRA names in `<kiosk_flip>`; saved settings keep the user's values; the status bit that shows the framebuffer stays on while its picture is held; a core loaded again with Win+Shift and the reset button comes after a CRT has left the loading page; no note of the keyboard mode over a game that starts |
-| `input.cpp` | the menu button does nothing while the lock is on; Start is watched; `kiosk_fb` in `/dev/MiSTer_cmd`; every use of the controls is passed to `kiosk_input.cpp`; `load_core` goes through `kiosk.cpp` |
+| `input.cpp` | the menu button does nothing while the lock is on; Start is watched; `kiosk_fb` in `/dev/MiSTer_cmd`; every use of the controls is passed to `kiosk_input.cpp`; the buttons go through `kiosk_coin.cpp` on their way to the game; `load_core` goes through `kiosk.cpp` |
 | `support/arcade/mra_loader.cpp`, `support/arcade/mra_loader.h` | tells whether a game has a save file |
 | `fpga_io.cpp` | calls `kiosk_picture.cpp` before a core is loaded or the MiSTer restarts, and when a core has been loaded |
 | `video.cpp`, `video.h` | the framebuffer stays on and keeps its picture while `kiosk_picture.cpp` holds it; another output size for a while; tells whether an HDMI screen answered when MiSTer read its data |
@@ -43,6 +44,10 @@ with `direct_video=2` TATE Arcade draws its list by it. `/tmp/kiosk_hdmi_screen`
 when `MiSTer.ini` doesn't tell whether the screen is a CRT, TATE Arcade then names the game with a second line, the
 `osd_rotate` to use when `MiSTer.ini` has none, and the game stays unrotated unless `vga_scaler=1`. The time the
 controls were last used in a game goes to `/tmp/kiosk_input`, and a game is silent while `/tmp/kiosk_silent` exists.
+While `/tmp/kiosk_start_coin` exists, a press of Start in an arcade game puts a coin in for 0.1 seconds. Start follows 0.3, 1
+and 3 seconds later: some games aren't ready for it sooner. The later ones are left out once the player does something. The
+buttons are found by their names in the core's or the MRA's list. The second player's Start puts two coins in. The file can name
+games that take another number of coins, or fewer presses of Start: a set name, the coins, the presses.
 Every other file is as in the original.
 
 ## How to build
@@ -54,9 +59,9 @@ With the Arm GNU toolchain 10.2-2020.11 (`arm-none-linux-gnueabihf`) in the PATH
 The result is `bin/MiSTer`; the release holds it as `vertical_menus/tate_arcade/MiSTer_kiosk`. The build puts its date and
 time into the program, so the checksum differs from build to build. To get the released file itself, set both to the ones of
 its build: `VDATE` comes from the `date` command (`261229`), and the compiler takes its time from
-`SOURCE_DATE_EPOCH=1798506900` (2026-12-29 01:15:00 UTC). The released file's sha256:
+`SOURCE_DATE_EPOCH=1798510500` (2026-12-29 02:15:00 UTC). The released file's sha256:
 
-    f8641899f4a4ce16fc004afcb359a4f3eb563ec1a5c083747eba5c0d06795ff0
+    dba1b06d2c8fdeac209bbd0b37a4958bbe4f99a9ee2c1c472a5d3c5538972c21
 
 It is part of TATE Arcade from the version after MiSTer-TATE 1.8.2 on. The program of 1.8.2 has the source of commit
 [5a9f497](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/5a9f497/Main_MiSTer), the one of 1.8.0 and 1.8.1 has the source of commit

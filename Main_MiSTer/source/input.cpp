@@ -25,6 +25,7 @@
 #include "menu.h"
 #include "kiosk.h"
 #include "kiosk_input.h"
+#include "kiosk_coin.h"
 #include "hardware.h"
 #include "cfg.h"
 #include "fpga_io.h"
@@ -6445,7 +6446,7 @@ int input_poll(int getchar)
 	if (grabbed)
 	{
 		for (int i = 0; i < NUMPLAYERS; i++) {
-			joy_mask[i] = joy_mask[i] | autofire_mask[i];
+			joy_mask[i] = kiosk_coin(i, joy_mask[i] | autofire_mask[i]);
 			int newdir = (joy_mask[i] & 0xF) | (joy_mask_prev[i] & 0xF);
 			if (joy_mask[i] != joy_mask_prev[i])
 			{
