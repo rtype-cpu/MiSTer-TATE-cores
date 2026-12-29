@@ -9,7 +9,7 @@
 
 #define COIN_MS     100      // how long a coin is in the slot
 #define GAP_MS      300      // from there until the next coin or Start: the game has to count it
-#define START_MS    150      // how long Start is pressed
+#define START_MS    200      // how long Start is pressed: Combat Hawk misses 0.12 seconds
 #define QUIET_MS    5000     // a button that is Start and something else puts a coin in only when nobody has played for this long
 #define DIRECTIONS  4        // the core's own buttons come after these in a mask
 

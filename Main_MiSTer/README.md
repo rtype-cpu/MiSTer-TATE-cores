@@ -61,7 +61,7 @@ time into the program, so the checksum differs from build to build. To get the r
 its build: `VDATE` comes from the `date` command (`261229`), and the compiler takes its time from
 `SOURCE_DATE_EPOCH=1798510500` (2026-12-29 02:15:00 UTC). The released file's sha256:
 
-    dba1b06d2c8fdeac209bbd0b37a4958bbe4f99a9ee2c1c472a5d3c5538972c21
+    e9f6c3dac0fa0088e20a1260ec4390c13ba1c3f4dd2ab7985f6af00d50d830fd
 
 It is part of TATE Arcade from the version after MiSTer-TATE 1.8.2 on. The program of 1.8.2 has the source of commit
 [5a9f497](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/5a9f497/Main_MiSTer), the one of 1.8.0 and 1.8.1 has the source of commit
