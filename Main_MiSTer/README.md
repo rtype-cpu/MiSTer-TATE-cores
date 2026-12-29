@@ -45,9 +45,9 @@ with `direct_video=2` TATE Arcade draws its list by it. `/tmp/kiosk_hdmi_screen`
 when `MiSTer.ini` doesn't tell whether the screen is a CRT, TATE Arcade then names the game with a second line, the
 `osd_rotate` to use when `MiSTer.ini` has none, and the game stays unrotated unless `vga_scaler=1`. The time the
 controls were last used in a game goes to `/tmp/kiosk_input`, and a game is silent while `/tmp/kiosk_silent` exists.
-While `/tmp/kiosk_start_coin` exists, a press of Start in an arcade game puts a coin in for 0.1 seconds. Start follows 0.3, 1
+While `/tmp/kiosk_start_coin` exists, a press of Start puts a coin in for 0.1 seconds, in the arcade games the list starts. Start follows 0.3, 1
 and 3 seconds later: some games aren't ready for it sooner. The later ones are left out once the player does something. The
-buttons are found by their names in the core's or the MRA's list. The second player's Start puts two coins in. The file can name
+buttons are found by their names in the core's or the MRA's list. The second player's Start puts one coin in too, and another when it is pressed again. The file can name
 games that take another number of coins, or fewer presses of Start: a set name, the coins, the presses.
 `/tmp/kiosk_volume` names the game the list starts, and on a second line the steps of 6 dB that bring it to the loudness of
 the others, from -6 to 2. They take the place of the core volume, unless the user has set one for this game, and are never
@@ -67,7 +67,7 @@ time into the program, so the checksum differs from build to build. To get the r
 its build: `VDATE` comes from the `date` command (`261229`), and the compiler takes its time from
 `SOURCE_DATE_EPOCH=1798522200` (2026-12-29 05:30:00 UTC). The released file's sha256:
 
-    e82127331042ded8ac0e1f03b468829580b7cfd9f7e4d651176000ff61b6cb3d
+    5ab52a962d93b65383ee92ca17e6e247a021c7f2a3467b78bb1d7365ac35d4d8
 
 It is part of TATE Arcade from the version after MiSTer-TATE 1.8.2 on. The program of 1.8.2 has the source of commit
 [5a9f497](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/5a9f497/Main_MiSTer), the one of 1.8.0 and 1.8.1 has the source of commit

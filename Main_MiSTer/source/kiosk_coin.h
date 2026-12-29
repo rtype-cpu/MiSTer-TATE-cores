@@ -3,8 +3,8 @@
 
 #include <stdint.h>
 
-// While this file exists, Start puts a coin in first. The game list writes it. Each line: a game's set name and how many coins
-// its Start puts in, 0 for none. A game that isn't in it gets one.
+// While this file exists, Start puts a coin in first, in the games the list starts. The list writes it. Each line: a game's set name,
+// how many coins its Start puts in (0 for none) and, if it differs, how often Start is pressed. A game that isn't in it gets one coin.
 #define KIOSK_COIN_FILE "/tmp/kiosk_start_coin"
 
 // The buttons of a player as they go to the game. mask: as they are pressed.

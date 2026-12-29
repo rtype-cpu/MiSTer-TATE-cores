@@ -837,10 +837,10 @@ index 0000000..6de388e
 +#endif
 diff --git a/kiosk_coin.cpp b/kiosk_coin.cpp
 new file mode 100644
-index 0000000..e38b590
+index 0000000..3184e8b
 --- /dev/null
 +++ b/kiosk_coin.cpp
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,170 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -848,6 +848,7 @@ index 0000000..e38b590
 +#include "input.h"
 +#include "user_io.h"
 +#include "support.h"
++#include "kiosk_lock.h"
 +#include "kiosk_coin.h"
 +
 +#define COIN_MS     100      // how long a coin is in the slot
@@ -926,28 +927,29 @@ index 0000000..e38b590
 +	fclose(f);
 +}
 +
-+static void begin(player_t &player, int number, uint32_t pressed)
++static void begin(player_t &player, uint32_t pressed)
 +{
 +	uint32_t start = pressed & (start_1 | start_2 | (CheckTimer(quiet) ? start_too : 0));
 +	if (!start) return;
 +	player.start = start & -start;
-+	// A game for two that play in turns takes two coins for the second player's Start.
-+	player.coins = coins_each * ((number || (player.start & start_2)) ? 2 : 1);
++	player.coins = coins_each;
 +	player.starts = 0;
 +	player.again = false;
 +	player.step = WAIT;
 +}
 +
-+static uint32_t next(player_t &player, uint32_t mask, uint32_t pressed)
++static uint32_t next(player_t &player, int number, uint32_t mask, uint32_t pressed)
 +{
-+	if (player.step == START)
++	if (player.step == START && pressed)
 +	{
-+		if (pressed & ~player.start)
++		// A game for two that play in turns can take a coin from each: the second player's Start puts the other one in when it is pressed again.
++		if ((pressed & ~player.start) || number || (player.start & start_2))
 +		{
 +			player.step = IDLE;
-+			return mask;
++			begin(player, pressed);
++			if (player.step == IDLE) return mask;
 +		}
-+		if (pressed) player.again = true;
++		else player.again = true;
 +	}
 +	if (!player.again) mask &= ~player.start;
 +	switch (player.step)
@@ -992,7 +994,7 @@ index 0000000..e38b590
 +	{
 +		if (!mask) return mask;        // the names of the buttons are there by the time one is pressed
 +		known = true;
-+		if (is_arcade()) read_game();
++		if (is_arcade() && kiosk_locked()) read_game();      // with the lock off, games are started from MiSTer's own menu
 +		if (coins_each > 0) find_buttons();
 +	}
 +	if (coins_each <= 0 || !coin) return mask;
@@ -1005,13 +1007,13 @@ index 0000000..e38b590
 +		player.step = IDLE;
 +		return mask;
 +	}
-+	if (player.step == IDLE && pressed) begin(player, number, pressed);
++	if (player.step == IDLE && pressed) begin(player, pressed);
 +	if (mask) quiet = GetTimer(QUIET_MS);
-+	return player.step == IDLE ? mask : next(player, mask, pressed);
++	return player.step == IDLE ? mask : next(player, number, mask, pressed);
 +}
 diff --git a/kiosk_coin.h b/kiosk_coin.h
 new file mode 100644
-index 0000000..7482b42
+index 0000000..0a85d35
 --- /dev/null
 +++ b/kiosk_coin.h
 @@ -0,0 +1,13 @@
@@ -1020,8 +1022,8 @@ index 0000000..7482b42
 +
 +#include <stdint.h>
 +
-+// While this file exists, Start puts a coin in first. The game list writes it. Each line: a game's set name and how many coins
-+// its Start puts in, 0 for none. A game that isn't in it gets one.
++// While this file exists, Start puts a coin in first, in the games the list starts. The list writes it. Each line: a game's set name,
++// how many coins its Start puts in (0 for none) and, if it differs, how often Start is pressed. A game that isn't in it gets one coin.
 +#define KIOSK_COIN_FILE "/tmp/kiosk_start_coin"
 +
 +// The buttons of a player as they go to the game. mask: as they are pressed.

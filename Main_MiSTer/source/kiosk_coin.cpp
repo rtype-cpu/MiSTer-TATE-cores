@@ -5,6 +5,7 @@
 #include "input.h"
 #include "user_io.h"
 #include "support.h"
+#include "kiosk_lock.h"
 #include "kiosk_coin.h"
 
 #define COIN_MS     100      // how long a coin is in the slot
@@ -83,28 +84,29 @@ static void read_game()
 	fclose(f);
 }
 
-static void begin(player_t &player, int number, uint32_t pressed)
+static void begin(player_t &player, uint32_t pressed)
 {
 	uint32_t start = pressed & (start_1 | start_2 | (CheckTimer(quiet) ? start_too : 0));
 	if (!start) return;
 	player.start = start & -start;
-	// A game for two that play in turns takes two coins for the second player's Start.
-	player.coins = coins_each * ((number || (player.start & start_2)) ? 2 : 1);
+	player.coins = coins_each;
 	player.starts = 0;
 	player.again = false;
 	player.step = WAIT;
 }
 
-static uint32_t next(player_t &player, uint32_t mask, uint32_t pressed)
+static uint32_t next(player_t &player, int number, uint32_t mask, uint32_t pressed)
 {
-	if (player.step == START)
+	if (player.step == START && pressed)
 	{
-		if (pressed & ~player.start)
+		// A game for two that play in turns can take a coin from each: the second player's Start puts the other one in when it is pressed again.
+		if ((pressed & ~player.start) || number || (player.start & start_2))
 		{
 			player.step = IDLE;
-			return mask;
+			begin(player, pressed);
+			if (player.step == IDLE) return mask;
 		}
-		if (pressed) player.again = true;
+		else player.again = true;
 	}
 	if (!player.again) mask &= ~player.start;
 	switch (player.step)
@@ -149,7 +151,7 @@ uint32_t kiosk_coin(int number, uint32_t mask)
 	{
 		if (!mask) return mask;        // the names of the buttons are there by the time one is pressed
 		known = true;
-		if (is_arcade()) read_game();
+		if (is_arcade() && kiosk_locked()) read_game();      // with the lock off, games are started from MiSTer's own menu
 		if (coins_each > 0) find_buttons();
 	}
 	if (coins_each <= 0 || !coin) return mask;
@@ -162,7 +164,7 @@ uint32_t kiosk_coin(int number, uint32_t mask)
 		player.step = IDLE;
 		return mask;
 	}
-	if (player.step == IDLE && pressed) begin(player, number, pressed);
+	if (player.step == IDLE && pressed) begin(player, pressed);
 	if (mask) quiet = GetTimer(QUIET_MS);
-	return player.step == IDLE ? mask : next(player, mask, pressed);
+	return player.step == IDLE ? mask : next(player, number, mask, pressed);
 }
