@@ -20,13 +20,14 @@ void OsdSetArrow(int arrow);
 void OsdWrite(unsigned char n, const char *s="", unsigned char inver=0, unsigned char stipple=0, char usebg = 0, int maxinv = 32, int mininv = 0);
 void OsdWriteOffset(unsigned char n, const char *s, unsigned char inver, unsigned char stipple, char offset, char leftchar, char usebg = 0, int maxinv = 32, int mininv = 0); // Used for scrolling "Exit" text downwards...
 void OsdClear();
-void OsdEnable(unsigned char mode);
+void OsdEnable(unsigned char mode, int rotation = -1);	// rotation: as osd_rotate, for the analog output; -1 = the one of MiSTer.ini
 void InfoEnable(int x, int y, int width, int height);
 void OsdDisable();
 void OsdMenuCtl(int en);
 void OsdUpdate();
 void OSD_PrintInfo(const char *message, int *width, int *height, int frame = 0);
 void OsdDrawLogo(int row);
+void OsdWriteBox(const unsigned char *dots);	// a whole box of 8 lines, 256 columns each, sent at once
 void OsdDrawBitmapRow(unsigned char n, const unsigned char *cols, int width);
 void ScrollText(char n, const char *str, int off, int len, int max_len, unsigned char invert, int idx = 0);
 void ScrollReset(int idx = 0);

@@ -1,0 +1,122 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "cfg.h"
+#include "osd.h"
+#include "kiosk_box.h"
+
+// The settings of the game list that runs.
+#define LIST_SETTINGS "/tmp/kiosk_settings"
+
+// On a turned box a 15 kHz picture shows every second of the 256 columns only, so each of these is two of them.
+#define WIDTH   128
+#define HEIGHT  64
+#define LINES   (HEIGHT / 8)
+
+// The capital letters of Press Start 2P, row by row. Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net),
+// with Reserved Font Name "Press Start 2P", under the SIL Open Font License 1.1: KIOSK_FONT_LICENSE.txt.
+static const uint8_t letters[26][8] =
+{
+	{ 0x38, 0x6C, 0xC6, 0xC6, 0xFE, 0xC6, 0xC6, 0x00 },	// A
+	{ 0xFC, 0xC6, 0xC6, 0xFC, 0xC6, 0xC6, 0xFC, 0x00 },	// B
+	{ 0x3C, 0x66, 0xC0, 0xC0, 0xC0, 0x66, 0x3C, 0x00 },	// C
+	{ 0xF8, 0xCC, 0xC6, 0xC6, 0xC6, 0xCC, 0xF8, 0x00 },	// D
+	{ 0xFE, 0xC0, 0xC0, 0xFC, 0xC0, 0xC0, 0xFE, 0x00 },	// E
+	{ 0xFE, 0xC0, 0xC0, 0xFC, 0xC0, 0xC0, 0xC0, 0x00 },	// F
+	{ 0x3E, 0x60, 0xC0, 0xCE, 0xC6, 0x66, 0x3E, 0x00 },	// G
+	{ 0xC6, 0xC6, 0xC6, 0xFE, 0xC6, 0xC6, 0xC6, 0x00 },	// H
+	{ 0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00 },	// I
+	{ 0x06, 0x06, 0x06, 0x06, 0x06, 0xC6, 0x7C, 0x00 },	// J
+	{ 0xC6, 0xCC, 0xD8, 0xF0, 0xF8, 0xDC, 0xCE, 0x00 },	// K
+	{ 0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x7E, 0x00 },	// L
+	{ 0xC6, 0xEE, 0xFE, 0xD6, 0xD6, 0xC6, 0xC6, 0x00 },	// M
+	{ 0xC6, 0xE6, 0xF6, 0xDE, 0xCE, 0xC6, 0xC6, 0x00 },	// N
+	{ 0x7C, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x7C, 0x00 },	// O
+	{ 0xFC, 0xC6, 0xC6, 0xC6, 0xFC, 0xC0, 0xC0, 0x00 },	// P
+	{ 0x7C, 0xC6, 0xC6, 0xC6, 0xDE, 0xCC, 0x7A, 0x00 },	// Q
+	{ 0xFC, 0xC6, 0xC6, 0xCE, 0xF8, 0xDC, 0xCE, 0x00 },	// R
+	{ 0x7C, 0xC6, 0xC0, 0x7C, 0x06, 0xC6, 0x7C, 0x00 },	// S
+	{ 0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00 },	// T
+	{ 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x7C, 0x00 },	// U
+	{ 0xC6, 0xC6, 0xC6, 0xEE, 0x7C, 0x38, 0x10, 0x00 },	// V
+	{ 0xD6, 0xD6, 0xD6, 0xD6, 0xFE, 0xEE, 0x44, 0x00 },	// W
+	{ 0xC6, 0xC6, 0x6C, 0x38, 0x6C, 0xC6, 0xC6, 0x00 },	// X
+	{ 0x66, 0x66, 0x66, 0x3C, 0x18, 0x18, 0x18, 0x00 },	// Y
+	{ 0xFE, 0x0E, 0x1C, 0x38, 0x70, 0xE0, 0xFE, 0x00 },	// Z
+};
+
+static uint8_t dots[LINES][WIDTH * 2];
+static uint8_t shown[LINES][WIDTH * 2];
+static bool drawn = false;
+
+static void fill(int x, int y, int width, int height, bool on = true)
+{
+	for (int row = y; row < y + height; row++)
+	{
+		for (int column = x * 2; column < (x + width) * 2; column++)
+		{
+			if (on) dots[row / 8][column] |= 1 << (row % 8);
+			else dots[row / 8][column] &= ~(1 << (row % 8));
+		}
+	}
+}
+
+static void frame(int x, int y, int width, int height, int line)
+{
+	fill(x, y, width, height);
+	fill(x + line, y + line, width - line * 2, height - line * 2, false);
+}
+
+static void center(int y, const char *text)
+{
+	int x = (WIDTH - (int)strlen(text) * 8) / 2;
+	for (; *text; text++, x += 8)
+	{
+		if (*text < 'A' || *text > 'Z') continue;
+		for (int i = 0; i < 64; i++)
+		{
+			if (letters[*text - 'A'][i / 8] & (0x80 >> (i % 8))) fill(x + i % 8, y + i / 8, 1, 1);
+		}
+	}
+}
+
+// MiSTer.ini decides when it turns MiSTer's own menu. Without that the box is turned as the list is.
+static int rotation()
+{
+	if (cfg.osd_rotate == 1 || cfg.osd_rotate == 2) return -1;
+	FILE *f = fopen(LIST_SETTINGS, "r");
+	if (!f) return -1;
+	int turned = -1;
+	char line[256], way[8];
+	while (fgets(line, sizeof(line), f))
+	{
+		if (sscanf(line, " rotate = %7s", way) == 1) turned = !strcmp(way, "ccw") ? 2 : 1;
+	}
+	fclose(f);
+	return turned;
+}
+
+// Not as an info box, though that could have any size: only with the menu open do cores hand out their scores.
+void kiosk_box_open()
+{
+	drawn = false;
+	OsdSetSize(LINES);
+	OsdEnable(0, rotation());
+}
+
+void kiosk_box_draw(const char *text, const char *below, float share)
+{
+	memset(dots, 0, sizeof(dots));
+	frame(0, 0, WIDTH, HEIGHT, 2);
+	center(below ? 11 : 28, text);
+	if (below)
+	{
+		frame(10, 26, 108, 12, 1);
+		fill(13, 29, 1 + (int)(101 * share), 6);
+		center(45, below);
+	}
+	if (drawn && !memcmp(shown, dots, sizeof(dots))) return;
+	OsdWriteBox(dots[0]);
+	memcpy(shown, dots, sizeof(dots));
+	drawn = true;
+}

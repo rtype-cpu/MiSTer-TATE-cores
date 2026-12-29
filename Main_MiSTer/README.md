@@ -6,7 +6,7 @@
 General Public License, version 3, like the original (`source/LICENSE`).
 
 - Based on Main_MiSTer commit `161b4ef94d3ec1ce48c3ea1af2b44683ab81b256` (2026-12-22)
-- Modified on 2026-12-23, 2026-12-24, 2026-12-25 and 2026-12-28
+- Modified on 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-28 and 2026-12-29
 - `source/`: the complete source, without the original's `releases` folder of ready-made programs
 - `changes.diff`: the changes against that commit
 
@@ -15,6 +15,8 @@ General Public License, version 3, like the original (`source/LICENSE`).
 | File | Change |
 |---|---|
 | `kiosk.cpp`, `kiosk.h` | new: the menu lock, the bar while Start is held, the `kiosk_fb` command, games left unrotated on an HDMI screen, notes of whether direct video is used and whether an HDMI screen answers, the scores of a game somebody played saved before `load_core` starts another |
+| `kiosk_box.cpp`, `kiosk_box.h` | new: the box with that bar, and the one while scores are saved, in the look of TATE Arcade, upright on the screen the list is drawn for; its letters are of Press Start 2P, licence in `KIOSK_FONT_LICENSE.txt` |
+| `osd.cpp`, `osd.h` | sends such a box to the core, turned as `kiosk_box.cpp` asks |
 | `kiosk_turned.cpp`, `kiosk_turned.h` | new: which value of a core's rotation option leaves the picture unrotated |
 | `kiosk_flip.cpp`, `kiosk_flip.h` | new: the core options that turn a game's picture, named in the MRA by `<kiosk_flip>` |
 | `kiosk_input.cpp`, `kiosk_input.h` | new: when the controls were last used in a game, for the attract mode of TATE Arcade; a game kept silent until then |
@@ -44,12 +46,13 @@ With the Arm GNU toolchain 10.2-2020.11 (`arm-none-linux-gnueabihf`) in the PATH
 
 The result is `bin/MiSTer`; the release holds it as `vertical_menus/tate_arcade/MiSTer_kiosk`. The build puts its date and
 time into the program, so the checksum differs from build to build. To get the released file itself, set both to the ones of
-its build: `VDATE` comes from the `date` command (`261228`), and the compiler takes its time from
-`SOURCE_DATE_EPOCH=1798465112` (2026-12-28 13:38:32 UTC). The released file's sha256:
+its build: `VDATE` comes from the `date` command (`261229`), and the compiler takes its time from
+`SOURCE_DATE_EPOCH=1798506000` (2026-12-29 01:00:00 UTC). The released file's sha256:
 
-    665e2c1520744f15d8cfd652a0a11582ddd7e2d0173e47790975aed7113c9856
+    1221271a2d2211782add618bf8366af1c4a2288f5d93c0d1bad2f9cd38812ceb
 
-It is part of TATE Arcade from MiSTer-TATE 1.8.2 on. The program of 1.8.0 and 1.8.1 has the source of commit
+It is part of TATE Arcade from the version after MiSTer-TATE 1.8.2 on. The program of 1.8.2 has the source of commit
+[5a9f497](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/5a9f497/Main_MiSTer), the one of 1.8.0 and 1.8.1 has the source of commit
 [b30f448](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/b30f448/Main_MiSTer), the one of 1.7.0 has the source of commit
 [7955363](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/7955363/Main_MiSTer), the one of 1.4.0 to 1.6.0 that of commit
 [1015b2d](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/1015b2d/Main_MiSTer).

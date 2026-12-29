@@ -441,6 +441,17 @@ void OsdDrawBitmapRow(unsigned char n, const unsigned char *cols, int width)
 	}
 }
 
+// Turned to the left, a box of 8 lines is read from lines 8 to 15, so they get it too. A write that begins there would make the
+// box 16 lines high; one that runs on from line 0 doesn't.
+void OsdWriteBox(const unsigned char *dots)
+{
+	osdset = 0;
+	spi_osd_cmd_cont(OSD_CMD_WRITE);
+	spi_write(dots, 8 * 256, 0);
+	spi_write(dots, 8 * 256, 0);
+	DisableOsd();
+}
+
 #define INFO_MAXW 32
 #define INFO_MAXH 16
 
@@ -525,7 +536,7 @@ int OsdGetRotation(bool scaled)
 	return (scaled || !is_arcade()) ? 0 : arcade_get_direction();
 }
 
-static void osd_enable(uint8_t cmd, uint16_t x, uint16_t y, uint16_t width, uint16_t height)
+static void osd_enable(uint8_t cmd, uint16_t x, uint16_t y, uint16_t width, uint16_t height, int rotation = -1)
 {
 	const int target = OsdTarget();
 
@@ -533,7 +544,9 @@ static void osd_enable(uint8_t cmd, uint16_t x, uint16_t y, uint16_t width, uint
 	{
 		if (!(target & t)) continue;
 
-		int rot = OsdGetRotation(t == OSD_HDMI);
+		// HDMI may be another screen, that isn't turned, unless the analog output shows the same picture
+		bool own = rotation >= 0 && (t == OSD_VGA || cfg.vga_scaler);
+		int rot = own ? rotation : OsdGetRotation(t == OSD_HDMI);
 		EnableOsd_on(t);
 		spi_osd_cmd_cont(cmd);
 		spi_w(x);
@@ -548,11 +561,11 @@ static void osd_enable(uint8_t cmd, uint16_t x, uint16_t y, uint16_t width, uint
 }
 
 // enable displaying of OSD
-void OsdEnable(unsigned char mode)
+void OsdEnable(unsigned char mode, int rotation)
 {
 	user_io_osd_key_enable(mode & DISABLE_KEYBOARD);
 	mode &= (DISABLE_KEYBOARD | OSD_MSG);
-	osd_enable(OSD_CMD_ENABLE | mode, 0, 0, 0, 0);
+	osd_enable(OSD_CMD_ENABLE | mode, 0, 0, 0, 0, rotation);
 }
 
 void InfoEnable(int x, int y, int width, int height)

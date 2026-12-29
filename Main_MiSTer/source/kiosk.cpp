@@ -13,6 +13,7 @@
 #include "input.h"
 #include "joymapping.h"
 #include "kiosk.h"
+#include "kiosk_box.h"
 #include "kiosk_turned.h"
 #include "kiosk_input.h"
 #include "kiosk_flip.h"
@@ -20,7 +21,6 @@
 
 #define HOLD_SHOW_MS  2000
 #define HOLD_EXIT_MS  5000
-#define BAR_CELLS     20
 
 static int hold_dev = -1;
 static unsigned long hold_show = 0;
@@ -103,19 +103,6 @@ void kiosk_fb(bool enable)
 	note_screens();
 	kiosk_picture_release();
 	if (is_menu()) video_fb_enable(enable);
-}
-
-static void draw_bar(int cells)
-{
-	char line[40];
-	for (int i = 0; i < OsdGetSize(); i++) OsdWrite(i);
-	OsdWrite(1, "         BACK TO MENU");
-	int n = sprintf(line, "    ");
-	for (int i = 0; i < BAR_CELLS; i++) line[n++] = i < cells ? 0x7F : '.';
-	line[n] = 0;
-	OsdWrite(3, line);
-	OsdWrite(5, "      Keep holding Start");
-	OsdWrite(6, "     Let go to play on");
 }
 
 static struct { char opt[32]; int ex; uint32_t was, now; } unturned[4];
@@ -241,11 +228,8 @@ void kiosk_load_core(const char *path)
 	}
 	snprintf(next_core, sizeof(next_core), "%s", path);
 	save_end = GetTimer(HOLD_EXIT_MS - HOLD_SHOW_MS);
-	OsdSetSize(8);
-	OsdSetTitle("Next game");
-	OsdEnable(0);
-	for (int i = 0; i < OsdGetSize(); i++) OsdWrite(i);
-	OsdWrite(3, "        SAVING SCORES");
+	kiosk_box_open();
+	kiosk_box_draw("SAVING SCORES");
 }
 
 static void save_then_load()
@@ -262,7 +246,6 @@ static void save_then_load()
 
 void kiosk_poll()
 {
-	static int last_cells = -1;
 	note_screens();
 	kiosk_loading_poll(hold_dev >= 0);
 	kiosk_picture_poll();
@@ -283,11 +266,8 @@ void kiosk_poll()
 	if (!CheckTimer(hold_show)) return;
 	if (!bar_visible)
 	{
-		OsdSetSize(8);
-		OsdSetTitle("Exit");
-		OsdEnable(0);
+		kiosk_box_open();
 		bar_visible = true;
-		last_cells = -1;
 		scores_saved = false;
 	}
 	if (!scores_saved && is_arcade() && spi_uio_cmd(UIO_CHK_UPLOAD))
@@ -303,6 +283,5 @@ void kiosk_poll()
 		return;
 	}
 	int left = (int)(hold_exit - GetTimer(0));
-	int cells = BAR_CELLS - left * BAR_CELLS / (HOLD_EXIT_MS - HOLD_SHOW_MS);
-	if (cells != last_cells) { last_cells = cells; draw_bar(cells); }
+	kiosk_box_draw("BACK TO MENU", "KEEP HOLDING", 1 - (float)left / (HOLD_EXIT_MS - HOLD_SHOW_MS));
 }

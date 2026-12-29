@@ -1,3 +1,103 @@
+diff --git a/KIOSK_FONT_LICENSE.txt b/KIOSK_FONT_LICENSE.txt
+new file mode 100644
+index 0000000..22796df
+--- /dev/null
++++ b/KIOSK_FONT_LICENSE.txt
+@@ -0,0 +1,93 @@
++Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with Reserved Font Name "Press Start 2P".
++
++This Font Software is licensed under the SIL Open Font License, Version 1.1.
++This license is copied below, and is also available with a FAQ at:
++http://scripts.sil.org/OFL
++
++
++-----------------------------------------------------------
++SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
++-----------------------------------------------------------
++
++PREAMBLE
++The goals of the Open Font License (OFL) are to stimulate worldwide
++development of collaborative font projects, to support the font creation
++efforts of academic and linguistic communities, and to provide a free and
++open framework in which fonts may be shared and improved in partnership
++with others.
++
++The OFL allows the licensed fonts to be used, studied, modified and
++redistributed freely as long as they are not sold by themselves. The
++fonts, including any derivative works, can be bundled, embedded, 
++redistributed and/or sold with any software provided that any reserved
++names are not used by derivative works. The fonts and derivatives,
++however, cannot be released under any other type of license. The
++requirement for fonts to remain under this license does not apply
++to any document created using the fonts or their derivatives.
++
++DEFINITIONS
++"Font Software" refers to the set of files released by the Copyright
++Holder(s) under this license and clearly marked as such. This may
++include source files, build scripts and documentation.
++
++"Reserved Font Name" refers to any names specified as such after the
++copyright statement(s).
++
++"Original Version" refers to the collection of Font Software components as
++distributed by the Copyright Holder(s).
++
++"Modified Version" refers to any derivative made by adding to, deleting,
++or substituting -- in part or in whole -- any of the components of the
++Original Version, by changing formats or by porting the Font Software to a
++new environment.
++
++"Author" refers to any designer, engineer, programmer, technical
++writer or other person who contributed to the Font Software.
++
++PERMISSION & CONDITIONS
++Permission is hereby granted, free of charge, to any person obtaining
++a copy of the Font Software, to use, study, copy, merge, embed, modify,
++redistribute, and sell modified and unmodified copies of the Font
++Software, subject to the following conditions:
++
++1) Neither the Font Software nor any of its individual components,
++in Original or Modified Versions, may be sold by itself.
++
++2) Original or Modified Versions of the Font Software may be bundled,
++redistributed and/or sold with any software, provided that each copy
++contains the above copyright notice and this license. These can be
++included either as stand-alone text files, human-readable headers or
++in the appropriate machine-readable metadata fields within text or
++binary files as long as those fields can be easily viewed by the user.
++
++3) No Modified Version of the Font Software may use the Reserved Font
++Name(s) unless explicit written permission is granted by the corresponding
++Copyright Holder. This restriction only applies to the primary font name as
++presented to the users.
++
++4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
++Software shall not be used to promote, endorse or advertise any
++Modified Version, except to acknowledge the contribution(s) of the
++Copyright Holder(s) and the Author(s) or with their explicit written
++permission.
++
++5) The Font Software, modified or unmodified, in part or in whole,
++must be distributed entirely under this license, and must not be
++distributed under any other license. The requirement for fonts to
++remain under this license does not apply to any document created
++using the Font Software.
++
++TERMINATION
++This license becomes null and void if any of the above conditions are
++not met.
++
++DISCLAIMER
++THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
++EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
++MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
++OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
++COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
++INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
++DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
++OTHER DEALINGS IN THE FONT SOFTWARE.
+\ No newline at end of file
 diff --git a/audio.cpp b/audio.cpp
 index ad70709..01c7053 100644
 --- a/audio.cpp
@@ -155,10 +255,10 @@ index 0965a6a..a2bd25c 100644
  						char *p = cmd + 10;
 diff --git a/kiosk.cpp b/kiosk.cpp
 new file mode 100644
-index 0000000..a042e4d
+index 0000000..17dd927
 --- /dev/null
 +++ b/kiosk.cpp
-@@ -0,0 +1,308 @@
+@@ -0,0 +1,287 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -174,6 +274,7 @@ index 0000000..a042e4d
 +#include "input.h"
 +#include "joymapping.h"
 +#include "kiosk.h"
++#include "kiosk_box.h"
 +#include "kiosk_turned.h"
 +#include "kiosk_input.h"
 +#include "kiosk_flip.h"
@@ -181,7 +282,6 @@ index 0000000..a042e4d
 +
 +#define HOLD_SHOW_MS  2000
 +#define HOLD_EXIT_MS  5000
-+#define BAR_CELLS     20
 +
 +static int hold_dev = -1;
 +static unsigned long hold_show = 0;
@@ -264,19 +364,6 @@ index 0000000..a042e4d
 +	note_screens();
 +	kiosk_picture_release();
 +	if (is_menu()) video_fb_enable(enable);
-+}
-+
-+static void draw_bar(int cells)
-+{
-+	char line[40];
-+	for (int i = 0; i < OsdGetSize(); i++) OsdWrite(i);
-+	OsdWrite(1, "         BACK TO MENU");
-+	int n = sprintf(line, "    ");
-+	for (int i = 0; i < BAR_CELLS; i++) line[n++] = i < cells ? 0x7F : '.';
-+	line[n] = 0;
-+	OsdWrite(3, line);
-+	OsdWrite(5, "      Keep holding Start");
-+	OsdWrite(6, "     Let go to play on");
 +}
 +
 +static struct { char opt[32]; int ex; uint32_t was, now; } unturned[4];
@@ -402,11 +489,8 @@ index 0000000..a042e4d
 +	}
 +	snprintf(next_core, sizeof(next_core), "%s", path);
 +	save_end = GetTimer(HOLD_EXIT_MS - HOLD_SHOW_MS);
-+	OsdSetSize(8);
-+	OsdSetTitle("Next game");
-+	OsdEnable(0);
-+	for (int i = 0; i < OsdGetSize(); i++) OsdWrite(i);
-+	OsdWrite(3, "        SAVING SCORES");
++	kiosk_box_open();
++	kiosk_box_draw("SAVING SCORES");
 +}
 +
 +static void save_then_load()
@@ -423,7 +507,6 @@ index 0000000..a042e4d
 +
 +void kiosk_poll()
 +{
-+	static int last_cells = -1;
 +	note_screens();
 +	kiosk_loading_poll(hold_dev >= 0);
 +	kiosk_picture_poll();
@@ -444,11 +527,8 @@ index 0000000..a042e4d
 +	if (!CheckTimer(hold_show)) return;
 +	if (!bar_visible)
 +	{
-+		OsdSetSize(8);
-+		OsdSetTitle("Exit");
-+		OsdEnable(0);
++		kiosk_box_open();
 +		bar_visible = true;
-+		last_cells = -1;
 +		scores_saved = false;
 +	}
 +	if (!scores_saved && is_arcade() && spi_uio_cmd(UIO_CHK_UPLOAD))
@@ -464,8 +544,7 @@ index 0000000..a042e4d
 +		return;
 +	}
 +	int left = (int)(hold_exit - GetTimer(0));
-+	int cells = BAR_CELLS - left * BAR_CELLS / (HOLD_EXIT_MS - HOLD_SHOW_MS);
-+	if (cells != last_cells) { last_cells = cells; draw_bar(cells); }
++	kiosk_box_draw("BACK TO MENU", "KEEP HOLDING", 1 - (float)left / (HOLD_EXIT_MS - HOLD_SHOW_MS));
 +}
 diff --git a/kiosk.h b/kiosk.h
 new file mode 100644
@@ -498,6 +577,149 @@ index 0000000..f0dd912
 +void kiosk_keep_unturned(const char *mra);
 +// The status bits as the user saved them, without that change and without the flip of kiosk_flip.h.
 +void kiosk_status_to_save(char *status, int size);
++
++#endif
+diff --git a/kiosk_box.cpp b/kiosk_box.cpp
+new file mode 100644
+index 0000000..1ee1004
+--- /dev/null
++++ b/kiosk_box.cpp
+@@ -0,0 +1,122 @@
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include "cfg.h"
++#include "osd.h"
++#include "kiosk_box.h"
++
++// The settings of the game list that runs.
++#define LIST_SETTINGS "/tmp/kiosk_settings"
++
++// On a turned box a 15 kHz picture shows every second of the 256 columns only, so each of these is two of them.
++#define WIDTH   128
++#define HEIGHT  64
++#define LINES   (HEIGHT / 8)
++
++// The capital letters of Press Start 2P, row by row. Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net),
++// with Reserved Font Name "Press Start 2P", under the SIL Open Font License 1.1: KIOSK_FONT_LICENSE.txt.
++static const uint8_t letters[26][8] =
++{
++	{ 0x38, 0x6C, 0xC6, 0xC6, 0xFE, 0xC6, 0xC6, 0x00 },	// A
++	{ 0xFC, 0xC6, 0xC6, 0xFC, 0xC6, 0xC6, 0xFC, 0x00 },	// B
++	{ 0x3C, 0x66, 0xC0, 0xC0, 0xC0, 0x66, 0x3C, 0x00 },	// C
++	{ 0xF8, 0xCC, 0xC6, 0xC6, 0xC6, 0xCC, 0xF8, 0x00 },	// D
++	{ 0xFE, 0xC0, 0xC0, 0xFC, 0xC0, 0xC0, 0xFE, 0x00 },	// E
++	{ 0xFE, 0xC0, 0xC0, 0xFC, 0xC0, 0xC0, 0xC0, 0x00 },	// F
++	{ 0x3E, 0x60, 0xC0, 0xCE, 0xC6, 0x66, 0x3E, 0x00 },	// G
++	{ 0xC6, 0xC6, 0xC6, 0xFE, 0xC6, 0xC6, 0xC6, 0x00 },	// H
++	{ 0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00 },	// I
++	{ 0x06, 0x06, 0x06, 0x06, 0x06, 0xC6, 0x7C, 0x00 },	// J
++	{ 0xC6, 0xCC, 0xD8, 0xF0, 0xF8, 0xDC, 0xCE, 0x00 },	// K
++	{ 0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x7E, 0x00 },	// L
++	{ 0xC6, 0xEE, 0xFE, 0xD6, 0xD6, 0xC6, 0xC6, 0x00 },	// M
++	{ 0xC6, 0xE6, 0xF6, 0xDE, 0xCE, 0xC6, 0xC6, 0x00 },	// N
++	{ 0x7C, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x7C, 0x00 },	// O
++	{ 0xFC, 0xC6, 0xC6, 0xC6, 0xFC, 0xC0, 0xC0, 0x00 },	// P
++	{ 0x7C, 0xC6, 0xC6, 0xC6, 0xDE, 0xCC, 0x7A, 0x00 },	// Q
++	{ 0xFC, 0xC6, 0xC6, 0xCE, 0xF8, 0xDC, 0xCE, 0x00 },	// R
++	{ 0x7C, 0xC6, 0xC0, 0x7C, 0x06, 0xC6, 0x7C, 0x00 },	// S
++	{ 0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00 },	// T
++	{ 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x7C, 0x00 },	// U
++	{ 0xC6, 0xC6, 0xC6, 0xEE, 0x7C, 0x38, 0x10, 0x00 },	// V
++	{ 0xD6, 0xD6, 0xD6, 0xD6, 0xFE, 0xEE, 0x44, 0x00 },	// W
++	{ 0xC6, 0xC6, 0x6C, 0x38, 0x6C, 0xC6, 0xC6, 0x00 },	// X
++	{ 0x66, 0x66, 0x66, 0x3C, 0x18, 0x18, 0x18, 0x00 },	// Y
++	{ 0xFE, 0x0E, 0x1C, 0x38, 0x70, 0xE0, 0xFE, 0x00 },	// Z
++};
++
++static uint8_t dots[LINES][WIDTH * 2];
++static uint8_t shown[LINES][WIDTH * 2];
++static bool drawn = false;
++
++static void fill(int x, int y, int width, int height, bool on = true)
++{
++	for (int row = y; row < y + height; row++)
++	{
++		for (int column = x * 2; column < (x + width) * 2; column++)
++		{
++			if (on) dots[row / 8][column] |= 1 << (row % 8);
++			else dots[row / 8][column] &= ~(1 << (row % 8));
++		}
++	}
++}
++
++static void frame(int x, int y, int width, int height, int line)
++{
++	fill(x, y, width, height);
++	fill(x + line, y + line, width - line * 2, height - line * 2, false);
++}
++
++static void center(int y, const char *text)
++{
++	int x = (WIDTH - (int)strlen(text) * 8) / 2;
++	for (; *text; text++, x += 8)
++	{
++		if (*text < 'A' || *text > 'Z') continue;
++		for (int i = 0; i < 64; i++)
++		{
++			if (letters[*text - 'A'][i / 8] & (0x80 >> (i % 8))) fill(x + i % 8, y + i / 8, 1, 1);
++		}
++	}
++}
++
++// MiSTer.ini decides when it turns MiSTer's own menu. Without that the box is turned as the list is.
++static int rotation()
++{
++	if (cfg.osd_rotate == 1 || cfg.osd_rotate == 2) return -1;
++	FILE *f = fopen(LIST_SETTINGS, "r");
++	if (!f) return -1;
++	int turned = -1;
++	char line[256], way[8];
++	while (fgets(line, sizeof(line), f))
++	{
++		if (sscanf(line, " rotate = %7s", way) == 1) turned = !strcmp(way, "ccw") ? 2 : 1;
++	}
++	fclose(f);
++	return turned;
++}
++
++// Not as an info box, though that could have any size: only with the menu open do cores hand out their scores.
++void kiosk_box_open()
++{
++	drawn = false;
++	OsdSetSize(LINES);
++	OsdEnable(0, rotation());
++}
++
++void kiosk_box_draw(const char *text, const char *below, float share)
++{
++	memset(dots, 0, sizeof(dots));
++	frame(0, 0, WIDTH, HEIGHT, 2);
++	center(below ? 11 : 28, text);
++	if (below)
++	{
++		frame(10, 26, 108, 12, 1);
++		fill(13, 29, 1 + (int)(101 * share), 6);
++		center(45, below);
++	}
++	if (drawn && !memcmp(shown, dots, sizeof(dots))) return;
++	OsdWriteBox(dots[0]);
++	memcpy(shown, dots, sizeof(dots));
++	drawn = true;
++}
+diff --git a/kiosk_box.h b/kiosk_box.h
+new file mode 100644
+index 0000000..6de388e
+--- /dev/null
++++ b/kiosk_box.h
+@@ -0,0 +1,9 @@
++#ifndef KIOSK_BOX_H
++#define KIOSK_BOX_H
++
++// The box over a running game, in the look of TATE Arcade's loading page, upright on the screen that the list is drawn for.
++void kiosk_box_open();
++// share: how full the bar is, 0 to 1. Without a second text there is no bar and the first is in the middle.
++void kiosk_box_draw(const char *text, const char *below = 0, float share = 0);
 +
 +#endif
 diff --git a/kiosk_flip.cpp b/kiosk_flip.cpp
@@ -1530,6 +1752,82 @@ index c7efa57..1252eb7 100644
 +		if (!kiosk_locked()) InfoMessage(progress_buf, 2000, title);
  	}
  }
+diff --git a/osd.cpp b/osd.cpp
+index 636b614..9224412 100644
+--- a/osd.cpp
++++ b/osd.cpp
+@@ -441,6 +441,17 @@ void OsdDrawBitmapRow(unsigned char n, const unsigned char *cols, int width)
+ 	}
+ }
+ 
++// Turned to the left, a box of 8 lines is read from lines 8 to 15, so they get it too. A write that begins there would make the
++// box 16 lines high; one that runs on from line 0 doesn't.
++void OsdWriteBox(const unsigned char *dots)
++{
++	osdset = 0;
++	spi_osd_cmd_cont(OSD_CMD_WRITE);
++	spi_write(dots, 8 * 256, 0);
++	spi_write(dots, 8 * 256, 0);
++	DisableOsd();
++}
++
+ #define INFO_MAXW 32
+ #define INFO_MAXH 16
+ 
+@@ -525,7 +536,7 @@ int OsdGetRotation(bool scaled)
+ 	return (scaled || !is_arcade()) ? 0 : arcade_get_direction();
+ }
+ 
+-static void osd_enable(uint8_t cmd, uint16_t x, uint16_t y, uint16_t width, uint16_t height)
++static void osd_enable(uint8_t cmd, uint16_t x, uint16_t y, uint16_t width, uint16_t height, int rotation = -1)
+ {
+ 	const int target = OsdTarget();
+ 
+@@ -533,7 +544,9 @@ static void osd_enable(uint8_t cmd, uint16_t x, uint16_t y, uint16_t width, uint
+ 	{
+ 		if (!(target & t)) continue;
+ 
+-		int rot = OsdGetRotation(t == OSD_HDMI);
++		// HDMI may be another screen, that isn't turned, unless the analog output shows the same picture
++		bool own = rotation >= 0 && (t == OSD_VGA || cfg.vga_scaler);
++		int rot = own ? rotation : OsdGetRotation(t == OSD_HDMI);
+ 		EnableOsd_on(t);
+ 		spi_osd_cmd_cont(cmd);
+ 		spi_w(x);
+@@ -548,11 +561,11 @@ static void osd_enable(uint8_t cmd, uint16_t x, uint16_t y, uint16_t width, uint
+ }
+ 
+ // enable displaying of OSD
+-void OsdEnable(unsigned char mode)
++void OsdEnable(unsigned char mode, int rotation)
+ {
+ 	user_io_osd_key_enable(mode & DISABLE_KEYBOARD);
+ 	mode &= (DISABLE_KEYBOARD | OSD_MSG);
+-	osd_enable(OSD_CMD_ENABLE | mode, 0, 0, 0, 0);
++	osd_enable(OSD_CMD_ENABLE | mode, 0, 0, 0, 0, rotation);
+ }
+ 
+ void InfoEnable(int x, int y, int width, int height)
+diff --git a/osd.h b/osd.h
+index 9845e9c..acf501e 100644
+--- a/osd.h
++++ b/osd.h
+@@ -20,13 +20,14 @@ void OsdSetArrow(int arrow);
+ void OsdWrite(unsigned char n, const char *s="", unsigned char inver=0, unsigned char stipple=0, char usebg = 0, int maxinv = 32, int mininv = 0);
+ void OsdWriteOffset(unsigned char n, const char *s, unsigned char inver, unsigned char stipple, char offset, char leftchar, char usebg = 0, int maxinv = 32, int mininv = 0); // Used for scrolling "Exit" text downwards...
+ void OsdClear();
+-void OsdEnable(unsigned char mode);
++void OsdEnable(unsigned char mode, int rotation = -1);	// rotation: as osd_rotate, for the analog output; -1 = the one of MiSTer.ini
+ void InfoEnable(int x, int y, int width, int height);
+ void OsdDisable();
+ void OsdMenuCtl(int en);
+ void OsdUpdate();
+ void OSD_PrintInfo(const char *message, int *width, int *height, int frame = 0);
+ void OsdDrawLogo(int row);
++void OsdWriteBox(const unsigned char *dots);	// a whole box of 8 lines, 256 columns each, sent at once
+ void OsdDrawBitmapRow(unsigned char n, const unsigned char *cols, int width);
+ void ScrollText(char n, const char *str, int off, int len, int max_len, unsigned char invert, int idx = 0);
+ void ScrollReset(int idx = 0);
 diff --git a/support/arcade/mra_loader.cpp b/support/arcade/mra_loader.cpp
 index 8546db9..8507d0c 100644
 --- a/support/arcade/mra_loader.cpp
