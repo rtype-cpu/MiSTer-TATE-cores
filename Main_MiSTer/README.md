@@ -14,7 +14,8 @@ General Public License, version 3, like the original (`source/LICENSE`).
 
 | File | Change |
 |---|---|
-| `kiosk.cpp`, `kiosk.h` | new: the menu lock, the bar while Start is held, the `kiosk_fb` command, games left unrotated on an HDMI screen, notes of whether direct video is used and whether an HDMI screen answers, the scores of a game somebody played saved before `load_core` starts another |
+| `kiosk.cpp`, `kiosk.h` | new: the bar while Start is held, the `kiosk_fb` command, games left unrotated on an HDMI screen, notes of whether direct video is used and whether an HDMI screen answers, the scores of a game somebody played saved before `load_core` starts another |
+| `kiosk_lock.cpp`, `kiosk_lock.h` | new: the menu lock, and when it opens by itself |
 | `kiosk_box.cpp`, `kiosk_box.h` | new: the box with that bar, and the one while scores are saved, in the look of TATE Arcade, upright on the screen the list is drawn for; its letters are of Press Start 2P, licence in `KIOSK_FONT_LICENSE.txt` |
 | `osd.cpp`, `osd.h` | sends such a box to the core, turned as `kiosk_box.cpp` asks |
 | `kiosk_turned.cpp`, `kiosk_turned.h` | new: which value of a core's rotation option leaves the picture unrotated |
@@ -29,7 +30,13 @@ General Public License, version 3, like the original (`source/LICENSE`).
 | `video.cpp`, `video.h` | the framebuffer stays on and keeps its picture while `kiosk_picture.cpp` holds it; another output size for a while; tells whether an HDMI screen answered when MiSTer read its data |
 | `audio.cpp` | no sound while a game is kept silent; the volume the user set stays as it is |
 
-The lock is off while the file `/tmp/kiosk_unlock` exists. The rotation option is only touched for the game named in
+The lock is off while the file `/tmp/kiosk_unlock` exists. It also goes off, and MiSTer's menu opens, when the game list
+hasn't asked for the screen 90 seconds after the menu core was loaded. A list that comes later gets the screen and the lock
+back, unless somebody has used the controls in the menu by then. A list that has the screen shows that it runs by writing
+something new into `/tmp/kiosk_alive` every few seconds. When nothing new comes for 60 seconds, the lock goes off until the
+next restart. A list that doesn't write that file isn't watched.
+
+The rotation option is only touched for the game named in
 `/tmp/kiosk_turned_game`, which TATE Arcade writes when it runs on an HDMI screen turned on its side, and only when the
 picture isn't sent as direct video at that moment. `/tmp/kiosk_direct_video` holds `1` while it is and `0` while it isn't:
 with `direct_video=2` TATE Arcade draws its list by it. `/tmp/kiosk_hdmi_screen` holds `1` while an HDMI screen answers:
@@ -47,9 +54,9 @@ With the Arm GNU toolchain 10.2-2020.11 (`arm-none-linux-gnueabihf`) in the PATH
 The result is `bin/MiSTer`; the release holds it as `vertical_menus/tate_arcade/MiSTer_kiosk`. The build puts its date and
 time into the program, so the checksum differs from build to build. To get the released file itself, set both to the ones of
 its build: `VDATE` comes from the `date` command (`261229`), and the compiler takes its time from
-`SOURCE_DATE_EPOCH=1798506000` (2026-12-29 01:00:00 UTC). The released file's sha256:
+`SOURCE_DATE_EPOCH=1798506900` (2026-12-29 01:15:00 UTC). The released file's sha256:
 
-    1221271a2d2211782add618bf8366af1c4a2288f5d93c0d1bad2f9cd38812ceb
+    f8641899f4a4ce16fc004afcb359a4f3eb563ec1a5c083747eba5c0d06795ff0
 
 It is part of TATE Arcade from the version after MiSTer-TATE 1.8.2 on. The program of 1.8.2 has the source of commit
 [5a9f497](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/5a9f497/Main_MiSTer), the one of 1.8.0 and 1.8.1 has the source of commit

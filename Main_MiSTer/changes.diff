@@ -255,10 +255,10 @@ index 0965a6a..a2bd25c 100644
  						char *p = cmd + 10;
 diff --git a/kiosk.cpp b/kiosk.cpp
 new file mode 100644
-index 0000000..17dd927
+index 0000000..2b25cb4
 --- /dev/null
 +++ b/kiosk.cpp
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,278 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -290,18 +290,6 @@ index 0000000..17dd927
 +static bool scores_saved = false;
 +static char next_core[1024] = {};        // what to load once the scores of this game are saved
 +static unsigned long save_end = 0;
-+
-+bool kiosk_locked()
-+{
-+	static bool locked = true;
-+	static unsigned long timer = 0;
-+	if (!timer || CheckTimer(timer))
-+	{
-+		timer = GetTimer(500);
-+		locked = access(KIOSK_UNLOCK_FILE, F_OK) != 0;
-+	}
-+	return locked;
-+}
 +
 +bool kiosk_hides_messages()
 +{
@@ -363,7 +351,9 @@ index 0000000..17dd927
 +{
 +	note_screens();
 +	kiosk_picture_release();
-+	if (is_menu()) video_fb_enable(enable);
++	if (!is_menu()) return;
++	kiosk_lock_list(enable);
++	video_fb_enable(enable);
 +}
 +
 +static struct { char opt[32]; int ex; uint32_t was, now; } unturned[4];
@@ -508,6 +498,7 @@ index 0000000..17dd927
 +void kiosk_poll()
 +{
 +	note_screens();
++	kiosk_lock_poll();
 +	kiosk_loading_poll(hold_dev >= 0);
 +	kiosk_picture_poll();
 +	kiosk_input_poll();
@@ -548,14 +539,15 @@ index 0000000..17dd927
 +}
 diff --git a/kiosk.h b/kiosk.h
 new file mode 100644
-index 0000000..f0dd912
+index 0000000..e89488b
 --- /dev/null
 +++ b/kiosk.h
 @@ -0,0 +1,27 @@
 +#ifndef KIOSK_H
 +#define KIOSK_H
 +
-+#define KIOSK_UNLOCK_FILE "/tmp/kiosk_unlock"
++#include "kiosk_lock.h"
++
 +// The game. A second line tells that a CRT may be connected too, and holds the osd_rotate to use when MiSTer.ini has none.
 +#define KIOSK_TURNED_FILE "/tmp/kiosk_turned_game"
 +// Holds "1" while the picture goes out as direct video, "0" otherwise. With direct_video=2 only this program knows.
@@ -563,7 +555,6 @@ index 0000000..f0dd912
 +// "1" while an HDMI screen answers, "0" otherwise.
 +#define KIOSK_HDMI_FILE "/tmp/kiosk_hdmi_screen"
 +
-+bool kiosk_locked();
 +// True while the game list is up: it reports problems itself, so MiSTer's own messages stay off it.
 +bool kiosk_hides_messages();
 +bool kiosk_bar_visible();
@@ -815,10 +806,10 @@ index 0000000..bf8f05b
 +#endif
 diff --git a/kiosk_input.cpp b/kiosk_input.cpp
 new file mode 100644
-index 0000000..8a2afc4
+index 0000000..86a8131
 --- /dev/null
 +++ b/kiosk_input.cpp
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,178 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -830,6 +821,7 @@ index 0000000..8a2afc4
 +#include "user_io.h"
 +#include "audio.h"
 +#include "kiosk_input.h"
++#include "kiosk_lock.h"
 +
 +#define AXES           24        // up to the last hat
 +#define MOVED          4         // an axis counts when it moves by a quarter of its range: more than drift and noise
@@ -885,7 +877,11 @@ index 0000000..8a2afc4
 +
 +static void used()
 +{
-+	if (is_menu()) return;
++	if (is_menu())
++	{
++		kiosk_lock_used();
++		return;
++	}
 +	last_use = last_event = now_ms();
 +	write_time(last_use);
 +	if (silent || kiosk_silent())
@@ -1019,6 +1015,138 @@ index 0000000..8194d5c
 +bool kiosk_silent();
 +// Somebody has used the controls since this game started.
 +bool kiosk_input_used();
++
++#endif
+diff --git a/kiosk_lock.cpp b/kiosk_lock.cpp
+new file mode 100644
+index 0000000..16472d7
+--- /dev/null
++++ b/kiosk_lock.cpp
+@@ -0,0 +1,104 @@
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++#include "hardware.h"
++#include "user_io.h"
++#include "video.h"
++#include "kiosk_lock.h"
++#include "kiosk_picture.h"
++
++#define LIST_MS   90000     // the menu core is loaded and the game list still hasn't asked for the screen
++#define HANG_MS   60000     // the list has the screen and shows no sign of life
++#define LOOK_MS   500
++
++static bool locked = true;
++static bool no_list = false;        // unlocked because the list didn't come. It still gets the screen when it comes late
++static bool list_shown = false;
++static unsigned long hang_end = 0;
++
++static bool file_there() { return !access(KIOSK_UNLOCK_FILE, F_OK); }
++
++static void unlock_for_good(const char *why)
++{
++	printf("MiSTer's menu opens: %s.\n", why);
++	FILE *f = fopen(KIOSK_UNLOCK_FILE, "w");
++	if (f)
++	{
++		fprintf(f, "%s\n", why);
++		fclose(f);
++	}
++	locked = false;
++}
++
++bool kiosk_locked()
++{
++	static unsigned long timer = 0;
++	if (CheckTimer(timer))
++	{
++		timer = GetTimer(LOOK_MS);
++		locked = !no_list && !file_there();
++	}
++	return locked;
++}
++
++void kiosk_lock_list(bool shown)
++{
++	list_shown = shown;
++	hang_end = GetTimer(HANG_MS);     // a list that starts again needs time for its first sign of life
++	if (!shown || !no_list) return;
++	printf("The game list came late and gets the screen.\n");
++	no_list = false;
++	locked = !file_there();
++}
++
++void kiosk_lock_used()
++{
++	if (no_list && !file_there()) unlock_for_good("the game list didn't start");
++}
++
++static bool list_hangs()
++{
++	static char last[64] = {};
++	char now[64] = {};
++	FILE *f = fopen(KIOSK_ALIVE_FILE, "r");
++	if (f)
++	{
++		if (!fgets(now, sizeof(now), f)) now[0] = 0;
++		fclose(f);
++	}
++	// Empty: not there, or just being written.
++	if (!list_shown || !f || (now[0] && strcmp(now, last)))
++	{
++		if (now[0]) strcpy(last, now);
++		hang_end = GetTimer(HANG_MS);
++		return false;
++	}
++	return CheckTimer(hang_end);
++}
++
++void kiosk_lock_poll()
++{
++	static unsigned long list_end = 0, look = 0;
++	if (!is_menu()) return;
++	if (!list_end) list_end = GetTimer(LIST_MS);
++	if (!kiosk_locked())
++	{
++		// The list was stopped with its picture up: it would hide the menu. Only once, the scripts use the same screen.
++		if (list_shown) video_fb_enable(0);
++		list_shown = false;
++		list_end = GetTimer(LIST_MS);     // once the lock is back
++		return;
++	}
++	if (list_shown) list_end = GetTimer(LIST_MS);
++	if (!CheckTimer(look)) return;
++	look = GetTimer(LOOK_MS);
++	if (list_hangs()) unlock_for_good("the game list stopped answering");
++	else if (CheckTimer(list_end))
++	{
++		printf("MiSTer's menu opens: no game list for %d s.\n", LIST_MS / 1000);
++		no_list = true;
++		locked = false;
++		kiosk_picture_release();
++		video_fb_enable(0);
++	}
++}
+diff --git a/kiosk_lock.h b/kiosk_lock.h
+new file mode 100644
+index 0000000..b5e6e3b
+--- /dev/null
++++ b/kiosk_lock.h
+@@ -0,0 +1,16 @@
++#ifndef KIOSK_LOCK_H
++#define KIOSK_LOCK_H
++
++// While it exists, MiSTer's own menu is open to everybody. This program makes it too, when the game list has to be given up.
++#define KIOSK_UNLOCK_FILE "/tmp/kiosk_unlock"
++// The game list writes something new into it all the time. A list that never makes it isn't watched for hanging.
++#define KIOSK_ALIVE_FILE "/tmp/kiosk_alive"
++
++bool kiosk_locked();
++// The game list takes the screen or gives it back.
++void kiosk_lock_list(bool shown);
++// Somebody used the controls in the menu core.
++void kiosk_lock_used();
++void kiosk_lock_poll();
 +
 +#endif
 diff --git a/kiosk_picture.cpp b/kiosk_picture.cpp

@@ -9,6 +9,7 @@
 #include "user_io.h"
 #include "audio.h"
 #include "kiosk_input.h"
+#include "kiosk_lock.h"
 
 #define AXES           24        // up to the last hat
 #define MOVED          4         // an axis counts when it moves by a quarter of its range: more than drift and noise
@@ -64,7 +65,11 @@ static void write_time(int64_t now)
 
 static void used()
 {
-	if (is_menu()) return;
+	if (is_menu())
+	{
+		kiosk_lock_used();
+		return;
+	}
 	last_use = last_event = now_ms();
 	write_time(last_use);
 	if (silent || kiosk_silent())

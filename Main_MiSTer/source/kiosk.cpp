@@ -30,18 +30,6 @@ static bool scores_saved = false;
 static char next_core[1024] = {};        // what to load once the scores of this game are saved
 static unsigned long save_end = 0;
 
-bool kiosk_locked()
-{
-	static bool locked = true;
-	static unsigned long timer = 0;
-	if (!timer || CheckTimer(timer))
-	{
-		timer = GetTimer(500);
-		locked = access(KIOSK_UNLOCK_FILE, F_OK) != 0;
-	}
-	return locked;
-}
-
 bool kiosk_hides_messages()
 {
 	return kiosk_locked() && is_menu() && video_fb_state();
@@ -102,7 +90,9 @@ void kiosk_fb(bool enable)
 {
 	note_screens();
 	kiosk_picture_release();
-	if (is_menu()) video_fb_enable(enable);
+	if (!is_menu()) return;
+	kiosk_lock_list(enable);
+	video_fb_enable(enable);
 }
 
 static struct { char opt[32]; int ex; uint32_t was, now; } unturned[4];
@@ -247,6 +237,7 @@ static void save_then_load()
 void kiosk_poll()
 {
 	note_screens();
+	kiosk_lock_poll();
 	kiosk_loading_poll(hold_dev >= 0);
 	kiosk_picture_poll();
 	kiosk_input_poll();
