@@ -1,0 +1,59 @@
+--- a/pll/pll_0002.v
++++ b/pll/pll_0002.v
+@@ -1,3 +1,4 @@
++// Changed 2026-12-29 for RT-1945kIII_20261229: the SDRAM clock runs 1.3 ns earlier
+ `timescale 1ns/10ps
+ module  pll_0002(
+ 
+@@ -29,7 +30,7 @@
+ 		.phase_shift0("0 ps"),
+ 		.duty_cycle0(50),
+ 		.output_clock_frequency1("94.500000 MHz"),
+-		.phase_shift1("-2646 ps"),
++		.phase_shift1("-3968 ps"),
+ 		.duty_cycle1(50),
+ 		.output_clock_frequency2("47.250000 MHz"),
+ 		.phase_shift2("0 ps"),
+--- a/rtl/k3_sdram.sv
++++ b/rtl/k3_sdram.sv
+@@ -1,3 +1,4 @@
++// Changed 2026-12-29 for RT-1945kIII_20261229: each data pin has its own output enable register
+ // SDRAM controller for the 1945k III core (PLAN M4).
+ //
+ // One 16-bit SDRAM (MiSTer module: 4 banks x 8192 rows x 512 columns,
+@@ -160,8 +161,15 @@
+   assign SDRAM_CKE = 1'b1;
+ 
+   logic [15:0] dq_out;
+-  logic        dq_oe;
+-  assign SDRAM_DQ = dq_oe ? dq_out : 16'hzzzz;
++  // one enable per pin, so that each fits into its pin's output enable
++  // register (a shared one is 2.5 ns later at the pins than the commands)
++  (* preserve, dont_merge *) logic [15:0] dq_oe;
++  genvar i;
++  generate
++    for (i = 0; i < 16; i++) begin : g_dq
++      assign SDRAM_DQ[i] = dq_oe[i] ? dq_out[i] : 1'bz;
++    end
++  endgenerate
+   logic [15:0] dq_in;
+   always_ff @(posedge clk) dq_in <= SDRAM_DQ;
+ 
+@@ -320,7 +328,7 @@
+   always_ff @(posedge clk) begin
+     cmd        <= CMD_NOP;
+     SDRAM_A    <= '0;
+-    dq_oe      <= 1'b0;
++    dq_oe      <= '0;
+     ret_tag[0] <= T_NONE;
+     dlf_pop    <= 1'b0;
+ 
+@@ -481,7 +489,7 @@
+           cmd      <= CMD_WRIT;
+           SDRAM_BA <= o_word[23:22];
+           SDRAM_A  <= {4'b0010, o_word[8:0]};
+-          dq_oe    <= 1'b1;
++          dq_oe    <= '1;
+           dq_out   <= o_wdata;
+           bank_t[o_word[23:22]] <= 4'(T_WR + T_RP + 1);
+           o_dbg_dl_words <= o_dbg_dl_words + 16'd1;

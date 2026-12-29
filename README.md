@@ -23,6 +23,7 @@ credit to their authors, who keep all rights; anyone who wants to reuse them sho
 
 | Core file | Based on | Author | Licence | Change |
 |---|---|---|---|---|
+| RT-1945kIII_20261229 | [shmupfan/Arcade-1945kIII_MiSTer](https://github.com/shmupfan/Arcade-1945kIII_MiSTer) @ aec2ab8 | shmupfan | GPL-3.0 | memory timing only: the SDRAM clock runs 1.3 ns earlier and each data pin has its own output enable register, against freezes on some MiSTers, not a flip |
 | RT-Argus_20261213b | [meathax/meatsauce](https://github.com/meathax/meatsauce) @ 00383ea | meathax | none stated for the repository; some file headers: GPL-3.0-or-later | 15.23 kHz retime, terrain right while flipped, added 30 pixel sync adjust |
 | RT-AtariTetris-AddFlip_20261210 | [MiSTer-devel/Arcade-ATetris_MiSTer](https://github.com/MiSTer-devel/Arcade-ATetris_MiSTer) @ e40df87 | see the repository | GPL-3.0 | added flip (OSD Flip 180, mirrored playfield fetch counters) |
 | RT-AtomiswaveDV1-AddFlip_20261210 | [decoryah/Arcade-Atomiswave_MiSTer](https://github.com/decoryah/Arcade-Atomiswave_MiSTer) @ 94df16f | decoryah | GPL-3.0 | added flip (OSD Flip 180, reads the core's own scan-out frame buffer in reverse) |
