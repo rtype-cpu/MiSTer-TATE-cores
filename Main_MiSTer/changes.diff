@@ -99,25 +99,137 @@ index 0000000..22796df
 +OTHER DEALINGS IN THE FONT SOFTWARE.
 \ No newline at end of file
 diff --git a/audio.cpp b/audio.cpp
-index ad70709..01c7053 100644
+index ad70709..cf15446 100644
 --- a/audio.cpp
 +++ b/audio.cpp
-@@ -17,6 +17,7 @@
+@@ -17,9 +17,16 @@
  #include "file_io.h"
  #include "menu.h"
  #include "audio.h"
 +#include "kiosk_input.h"
++#include "kiosk_volume.h"
++
++#define VOL_NORMAL 0x08         // in a game's file: the user wants it as it is. MiSTer's own program reads it as 0
  
  static uint8_t vol_att = 0;
- static uint8_t corevol_att = 0;
-@@ -133,6 +134,7 @@ void send_volume()
- 		if (!(vol_att & 0x10) && vol_att + corevol_att > 7) vol_att = 7 - corevol_att;
- 		vol = vol_att + corevol_att;
+-static uint8_t corevol_att = 0;
++static uint8_t corevol_att = 0;       // what the user set
++static uint8_t level_att = 0;         // the game list's, as long as the user has set nothing
++static bool keep_normal = false;
++static bool corevol_set = false;      // to be saved
+ unsigned long vol_set_timeout = 0;
+ static int has_filter = 0;
+ static int has_boost = 0;
+@@ -33,7 +40,11 @@ static void setFilter()
+ 
+ 	has_filter = spi_uio_cmd(UIO_SET_AFILTER);
+ 	has_boost = (has_filter & 2) && !is_menu();
+-	if (!has_boost) corevol_att &= 7;
++	if (!has_boost)
++	{
++		corevol_att &= 7;
++		level_att &= 7;
++	}
+ 	if (!has_filter) return;
+ 
+ 	snprintf(filter_cfg_path, sizeof(filter_cfg_path), AFILTER_DIR"/%s", filter_cfg + 1);
+@@ -126,13 +137,14 @@ static void setFilter()
+ void send_volume()
+ {
+ 	int vol = get_volume();
+-	get_core_volume();
++	int core_vol = get_core_volume();
+ 
+ 	if (!has_filter)
+ 	{
+-		if (!(vol_att & 0x10) && vol_att + corevol_att > 7) vol_att = 7 - corevol_att;
+-		vol = vol_att + corevol_att;
++		if (!(vol_att & 0x10) && vol_att + core_vol > 7) vol_att = 7 - core_vol;
++		vol = vol_att + core_vol;
  	}
 +	if (kiosk_silent()) vol |= 0x10;
  	spi_uio_cmd8(UIO_AUDVOL, vol);
  }
  
+@@ -148,7 +160,11 @@ int get_core_volume()
+ 	corevol_att &= 7;
+ 	if (corevol_att > 6) corevol_att = 6;
+ 	corevol_att |= boost;
+-	return corevol_att;
++	if (!level_att || corevol_att || keep_normal) return corevol_att;
++
++	// A core without the filter has 7 steps for both volumes. The user's come first.
++	int left = 7 - (vol_att & 7);
++	return (!has_filter && level_att > left) ? left : level_att;
+ }
+ 
+ void set_volume(int cmd)
+@@ -187,6 +203,8 @@ void set_volume(int cmd)
+ void set_core_volume(int cmd)
+ {
+ 	vol_set_timeout = GetTimer(1000);
++	corevol_att = get_core_volume();
++	corevol_set = true;
+ 
+ 	if (has_boost)
+ 	{
+@@ -213,6 +231,7 @@ void set_core_volume(int cmd)
+ 		}
+ 
+ 		corevol_att |= boost;
++		keep_normal = !corevol_att;
+ 		setFilter();
+ 	}
+ 	else
+@@ -220,6 +239,7 @@ void set_core_volume(int cmd)
+ 		corevol_att &= 7;
+ 		if (cmd < 0 && corevol_att < 6) corevol_att += 1;
+ 		if (cmd > 0 && corevol_att > 0) corevol_att -= 1;
++		keep_normal = !corevol_att;
+ 
+ 		if (has_filter) setFilter();
+ 		else send_volume();
+@@ -233,13 +253,16 @@ void save_volume()
+ 		vol_set_timeout = 0;
+ 		FileSaveConfig("Volume.dat", &vol_att, 1);
+ 
++		if (!corevol_set) return;
++		corevol_set = false;
+ 		static char cfg_name[128];
+ 		sprintf(cfg_name, "%s_volume.cfg", user_io_get_core_name());
+-		FileSaveConfig(cfg_name, &corevol_att, 1);
++		uint8_t own_vol = keep_normal ? VOL_NORMAL : corevol_att;
++		FileSaveConfig(cfg_name, &own_vol, 1);
+ 	}
+ }
+ 
+-void load_volume()
++void load_volume(const char *xml)
+ {
+ 	sprintf(filter_cfg_path, "%s_afilter.cfg", user_io_get_core_name());
+ 	if (!FileLoadConfig(filter_cfg_path, &filter_cfg, sizeof(filter_cfg) - 1) || filter_cfg[0] > 1)
+@@ -258,6 +281,8 @@ void load_volume()
+ 		static char cfg_name[128];
+ 		sprintf(cfg_name, "%s_volume.cfg", user_io_get_core_name());
+ 		FileLoadConfig(cfg_name, &corevol_att, 1);
++		keep_normal = corevol_att == VOL_NORMAL;
++		level_att = kiosk_volume(xml);
+ 	}
+ 
+ 	get_volume();
+diff --git a/audio.h b/audio.h
+index ad80435..320b06c 100644
+--- a/audio.h
++++ b/audio.h
+@@ -7,7 +7,7 @@ int  get_core_volume();
+ void set_core_volume(int cmd);
+ void send_volume();
+ void save_volume();
+-void load_volume();
++void load_volume(const char *xml);
+ 
+ int audio_filter_en();
+ char* audio_get_filter(int only_name);
 diff --git a/fpga_io.cpp b/fpga_io.cpp
 index 34a0bd8..6e32ae7 100644
 --- a/fpga_io.cpp
@@ -2003,6 +2115,52 @@ index 0000000..0168a74
 +int kiosk_other_orientation(const char *item, int value);
 +
 +#endif
+diff --git a/kiosk_volume.cpp b/kiosk_volume.cpp
+new file mode 100644
+index 0000000..1659121
+--- /dev/null
++++ b/kiosk_volume.cpp
+@@ -0,0 +1,22 @@
++#include <stdio.h>
++#include <string.h>
++#include "kiosk_lock.h"
++#include "kiosk_volume.h"
++
++#define LOWEST   -6
++#define HIGHEST  2
++
++uint8_t kiosk_volume(const char *mra)
++{
++	if (!mra || !kiosk_locked()) return 0;      // with the lock off, games are started from MiSTer's own menu
++	FILE *f = fopen(KIOSK_VOLUME_FILE, "r");
++	if (!f) return 0;
++	char path[1024] = {};
++	int steps = 0;
++	bool read = fgets(path, sizeof(path), f) && fscanf(f, "%d", &steps) == 1;
++	fclose(f);
++	path[strcspn(path, "\n")] = 0;
++	if (!read || strcmp(path, mra) || steps < LOWEST || steps > HIGHEST) return 0;
++	printf("Volume from the game list: %d steps\n", steps);
++	return steps < 0 ? -steps : steps << 5;
++}
+diff --git a/kiosk_volume.h b/kiosk_volume.h
+new file mode 100644
+index 0000000..f12d903
+--- /dev/null
++++ b/kiosk_volume.h
+@@ -0,0 +1,12 @@
++#ifndef KIOSK_VOLUME_H
++#define KIOSK_VOLUME_H
++
++#include <stdint.h>
++
++// The game that the list starts, and in a second line how much louder it has to be to match the others: steps of 6 dB, from -6 to 2.
++#define KIOSK_VOLUME_FILE "/tmp/kiosk_volume"
++
++// That as a core volume of audio.cpp. 0: nothing to change, or the list didn't start this game.
++uint8_t kiosk_volume(const char *mra);
++
++#endif
 diff --git a/menu.cpp b/menu.cpp
 index c7efa57..1252eb7 100644
 --- a/menu.cpp
@@ -2185,7 +2343,7 @@ index ad5c0ff..0ee2022 100644
  
  mgl_struct* mgl_parse(const char *xml);
 diff --git a/user_io.cpp b/user_io.cpp
-index 59a79a2..3921c3f 100644
+index 59a79a2..3454136 100644
 --- a/user_io.cpp
 +++ b/user_io.cpp
 @@ -42,6 +42,9 @@
@@ -2227,6 +2385,15 @@ index 59a79a2..3921c3f 100644
  		break;
  
  	case EMU_JOY1:
+@@ -1455,7 +1462,7 @@ void user_io_init(const char *path, const char *xml)
+ 
+ 	video_init();
+ 	if (strlen(cfg.font)) LoadFont(cfg.font);
+-	load_volume();
++	load_volume(xml);
+ 
+ 	user_io_send_buttons(1);
+ 	if (xml && isXmlName(xml)) mgl_parse(xml);
 @@ -1487,7 +1494,9 @@ void user_io_init(const char *path, const char *xml)
  				}
  

@@ -22,6 +22,7 @@ General Public License, version 3, like the original (`source/LICENSE`).
 | `kiosk_flip.cpp`, `kiosk_flip.h` | new: the core options that turn a game's picture, named in the MRA by `<kiosk_flip>` |
 | `kiosk_input.cpp`, `kiosk_input.h` | new: when the controls were last used in a game, for the attract mode of TATE Arcade; a game kept silent until then |
 | `kiosk_coin.cpp`, `kiosk_coin.h` | new: Start puts a coin in first, while `/tmp/kiosk_start_coin` exists |
+| `kiosk_volume.cpp`, `kiosk_volume.h` | new: how much quieter or louder the game list wants the game it starts, from `/tmp/kiosk_volume` |
 | `kiosk_picture.cpp`, `kiosk_picture.h` | new: the picture of the game list, or black, shows from the moment the menu core runs, instead of its noise; what has to be on the card is written before a core is loaded; the list's loading page shows while a game's ROMs are copied, on a CRT by way of the scaler at 15 kHz |
 | `menu.cpp` | the menu stays closed while the lock is on; MiSTer's messages stay off the game list, and its loading box off a game that starts: `kiosk_picture.cpp` gets its progress |
 | `user_io.cpp` | after a core's settings are loaded, the rotation option is set for such a game, and the options an MRA names in `<kiosk_flip>`; saved settings keep the user's values; the status bit that shows the framebuffer stays on while its picture is held; a core loaded again with Win+Shift and the reset button comes after a CRT has left the loading page; no note of the keyboard mode over a game that starts |
@@ -29,7 +30,7 @@ General Public License, version 3, like the original (`source/LICENSE`).
 | `support/arcade/mra_loader.cpp`, `support/arcade/mra_loader.h` | tells whether a game has a save file |
 | `fpga_io.cpp` | calls `kiosk_picture.cpp` before a core is loaded or the MiSTer restarts, and when a core has been loaded |
 | `video.cpp`, `video.h` | the framebuffer stays on and keeps its picture while `kiosk_picture.cpp` holds it; another output size for a while; tells whether an HDMI screen answered when MiSTer read its data |
-| `audio.cpp` | no sound while a game is kept silent; the volume the user set stays as it is |
+| `audio.cpp`, `audio.h` | no sound while a game is kept silent; the game list's volume for a game counts as long as the user has set none for it; the volumes the user set stay as they are |
 
 The lock is off while the file `/tmp/kiosk_unlock` exists. It also goes off, and MiSTer's menu opens, when the game list
 hasn't asked for the screen 90 seconds after the menu core was loaded. A list that comes later gets the screen and the lock
@@ -48,6 +49,11 @@ While `/tmp/kiosk_start_coin` exists, a press of Start in an arcade game puts a 
 and 3 seconds later: some games aren't ready for it sooner. The later ones are left out once the player does something. The
 buttons are found by their names in the core's or the MRA's list. The second player's Start puts two coins in. The file can name
 games that take another number of coins, or fewer presses of Start: a set name, the coins, the presses.
+`/tmp/kiosk_volume` names the game the list starts, and on a second line the steps of 6 dB that bring it to the loudness of
+the others, from -6 to 2. They take the place of the core volume, unless the user has set one for this game, and are never
+saved. A user who sets such a game back to normal keeps it: its `_volume.cfg` then holds 8, which MiSTer's own program reads
+as 0. A game's `_volume.cfg` is only written when the game's own volume was changed, not with the global volume. A core
+without the volume boost plays a game that should be louder as it is.
 Every other file is as in the original.
 
 ## How to build
@@ -59,9 +65,9 @@ With the Arm GNU toolchain 10.2-2020.11 (`arm-none-linux-gnueabihf`) in the PATH
 The result is `bin/MiSTer`; the release holds it as `vertical_menus/tate_arcade/MiSTer_kiosk`. The build puts its date and
 time into the program, so the checksum differs from build to build. To get the released file itself, set both to the ones of
 its build: `VDATE` comes from the `date` command (`261229`), and the compiler takes its time from
-`SOURCE_DATE_EPOCH=1798510500` (2026-12-29 02:15:00 UTC). The released file's sha256:
+`SOURCE_DATE_EPOCH=1798522200` (2026-12-29 05:30:00 UTC). The released file's sha256:
 
-    e9f6c3dac0fa0088e20a1260ec4390c13ba1c3f4dd2ab7985f6af00d50d830fd
+    e82127331042ded8ac0e1f03b468829580b7cfd9f7e4d651176000ff61b6cb3d
 
 It is part of TATE Arcade from the version after MiSTer-TATE 1.8.2 on. The program of 1.8.2 has the source of commit
 [5a9f497](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/5a9f497/Main_MiSTer), the one of 1.8.0 and 1.8.1 has the source of commit

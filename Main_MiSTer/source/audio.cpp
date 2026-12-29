@@ -18,9 +18,15 @@
 #include "menu.h"
 #include "audio.h"
 #include "kiosk_input.h"
+#include "kiosk_volume.h"
+
+#define VOL_NORMAL 0x08         // in a game's file: the user wants it as it is. MiSTer's own program reads it as 0
 
 static uint8_t vol_att = 0;
-static uint8_t corevol_att = 0;
+static uint8_t corevol_att = 0;       // what the user set
+static uint8_t level_att = 0;         // the game list's, as long as the user has set nothing
+static bool keep_normal = false;
+static bool corevol_set = false;      // to be saved
 unsigned long vol_set_timeout = 0;
 static int has_filter = 0;
 static int has_boost = 0;
@@ -34,7 +40,11 @@ static void setFilter()
 
 	has_filter = spi_uio_cmd(UIO_SET_AFILTER);
 	has_boost = (has_filter & 2) && !is_menu();
-	if (!has_boost) corevol_att &= 7;
+	if (!has_boost)
+	{
+		corevol_att &= 7;
+		level_att &= 7;
+	}
 	if (!has_filter) return;
 
 	snprintf(filter_cfg_path, sizeof(filter_cfg_path), AFILTER_DIR"/%s", filter_cfg + 1);
@@ -127,12 +137,12 @@ static void setFilter()
 void send_volume()
 {
 	int vol = get_volume();
-	get_core_volume();
+	int core_vol = get_core_volume();
 
 	if (!has_filter)
 	{
-		if (!(vol_att & 0x10) && vol_att + corevol_att > 7) vol_att = 7 - corevol_att;
-		vol = vol_att + corevol_att;
+		if (!(vol_att & 0x10) && vol_att + core_vol > 7) vol_att = 7 - core_vol;
+		vol = vol_att + core_vol;
 	}
 	if (kiosk_silent()) vol |= 0x10;
 	spi_uio_cmd8(UIO_AUDVOL, vol);
@@ -150,7 +160,11 @@ int get_core_volume()
 	corevol_att &= 7;
 	if (corevol_att > 6) corevol_att = 6;
 	corevol_att |= boost;
-	return corevol_att;
+	if (!level_att || corevol_att || keep_normal) return corevol_att;
+
+	// A core without the filter has 7 steps for both volumes. The user's come first.
+	int left = 7 - (vol_att & 7);
+	return (!has_filter && level_att > left) ? left : level_att;
 }
 
 void set_volume(int cmd)
@@ -189,6 +203,8 @@ void set_volume(int cmd)
 void set_core_volume(int cmd)
 {
 	vol_set_timeout = GetTimer(1000);
+	corevol_att = get_core_volume();
+	corevol_set = true;
 
 	if (has_boost)
 	{
@@ -215,6 +231,7 @@ void set_core_volume(int cmd)
 		}
 
 		corevol_att |= boost;
+		keep_normal = !corevol_att;
 		setFilter();
 	}
 	else
@@ -222,6 +239,7 @@ void set_core_volume(int cmd)
 		corevol_att &= 7;
 		if (cmd < 0 && corevol_att < 6) corevol_att += 1;
 		if (cmd > 0 && corevol_att > 0) corevol_att -= 1;
+		keep_normal = !corevol_att;
 
 		if (has_filter) setFilter();
 		else send_volume();
@@ -235,13 +253,16 @@ void save_volume()
 		vol_set_timeout = 0;
 		FileSaveConfig("Volume.dat", &vol_att, 1);
 
+		if (!corevol_set) return;
+		corevol_set = false;
 		static char cfg_name[128];
 		sprintf(cfg_name, "%s_volume.cfg", user_io_get_core_name());
-		FileSaveConfig(cfg_name, &corevol_att, 1);
+		uint8_t own_vol = keep_normal ? VOL_NORMAL : corevol_att;
+		FileSaveConfig(cfg_name, &own_vol, 1);
 	}
 }
 
-void load_volume()
+void load_volume(const char *xml)
 {
 	sprintf(filter_cfg_path, "%s_afilter.cfg", user_io_get_core_name());
 	if (!FileLoadConfig(filter_cfg_path, &filter_cfg, sizeof(filter_cfg) - 1) || filter_cfg[0] > 1)
@@ -260,6 +281,8 @@ void load_volume()
 		static char cfg_name[128];
 		sprintf(cfg_name, "%s_volume.cfg", user_io_get_core_name());
 		FileLoadConfig(cfg_name, &corevol_att, 1);
+		keep_normal = corevol_att == VOL_NORMAL;
+		level_att = kiosk_volume(xml);
 	}
 
 	get_volume();

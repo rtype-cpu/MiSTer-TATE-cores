@@ -7,7 +7,7 @@ int  get_core_volume();
 void set_core_volume(int cmd);
 void send_volume();
 void save_volume();
-void load_volume();
+void load_volume(const char *xml);
 
 int audio_filter_en();
 char* audio_get_filter(int only_name);

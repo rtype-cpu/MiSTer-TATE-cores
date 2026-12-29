@@ -1462,7 +1462,7 @@ void user_io_init(const char *path, const char *xml)
 
 	video_init();
 	if (strlen(cfg.font)) LoadFont(cfg.font);
-	load_volume();
+	load_volume(xml);
 
 	user_io_send_buttons(1);
 	if (xml && isXmlName(xml)) mgl_parse(xml);
