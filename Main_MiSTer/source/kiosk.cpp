@@ -222,6 +222,12 @@ void kiosk_load_core(const char *path)
 	kiosk_box_draw("SAVING SCORES");
 }
 
+void kiosk_reboot()
+{
+	if (kiosk_lock_again()) kiosk_picture_prepare(true);
+	fpga_load_rbf(NULL);
+}
+
 static void save_then_load()
 {
 	bool ready = spi_uio_cmd(UIO_CHK_UPLOAD);

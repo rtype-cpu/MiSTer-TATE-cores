@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include "hardware.h"
 #include "user_io.h"
 #include "video.h"
@@ -10,6 +12,7 @@
 #define LIST_MS   90000     // the menu core is loaded and the game list still hasn't asked for the screen
 #define HANG_MS   60000     // the list has the screen and shows no sign of life
 #define LOOK_MS   500
+#define FRESH_S   10        // a list that runs wrote its last sign of life within this time
 
 static bool locked = true;
 static bool no_list = false;        // unlocked because the list didn't come. It still gets the screen when it comes late
@@ -54,6 +57,32 @@ void kiosk_lock_list(bool shown)
 void kiosk_lock_used()
 {
 	if (no_list && !file_there()) unlock_for_good("the game list didn't start");
+}
+
+static bool list_was_left()
+{
+	char text[16] = {};
+	FILE *f = fopen(KIOSK_UNLOCK_FILE, "r");
+	if (!f) return false;
+	size_t size = fread(text, 1, sizeof(text) - 1, f);
+	fclose(f);
+	return size == strlen(KIOSK_LEFT) && !strcmp(text, KIOSK_LEFT);
+}
+
+static bool list_lives()
+{
+	struct stat st;
+	if (stat(KIOSK_ALIVE_FILE, &st)) return false;
+	time_t age = time(NULL) - st.st_mtime;
+	return age >= 0 && age <= FRESH_S;
+}
+
+bool kiosk_lock_again()
+{
+	if (!list_was_left() || !list_lives() || unlink(KIOSK_UNLOCK_FILE)) return false;
+	no_list = false;
+	locked = true;
+	return true;
 }
 
 static bool list_hangs()

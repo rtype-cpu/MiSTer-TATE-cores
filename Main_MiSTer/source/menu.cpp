@@ -8397,7 +8397,7 @@ void HandleUI(void)
 			menustate = MENU_MISC1;
 		}
 
-		if (!hold_cnt && reboot_req) fpga_load_rbf(0);
+		if (!hold_cnt && reboot_req) kiosk_reboot();
 		break;
 
 	case MENU_JOYSYSMAP:
