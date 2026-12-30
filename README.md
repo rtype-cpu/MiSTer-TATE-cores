@@ -1,8 +1,8 @@
-# MiSTer-TATE core sources
+# MiSTer-TATE core files and sources
 
-Source of the modified MiSTer core files that the MiSTer-TATE script installs (https://github.com/rtype-cpu/MiSTer-TATE).
+The modified MiSTer core files and their source, as installed by the MiSTer-TATE script (https://github.com/rtype-cpu/MiSTer-TATE).
 
-Each folder under `cores/` is one core file: `SOURCE.md` (upstream repository and commit, licence, what was changed,
+Each folder under `cores/` is one core: the core file (`.rbf`), `SOURCE.md` (upstream repository and commit, licence, what was changed,
 how to build), `changes.diff` (the change against that commit) and the licence text. The full source trees are attached
 to the MiSTer-TATE release as `<core file name>-source.tar.gz`.
 
