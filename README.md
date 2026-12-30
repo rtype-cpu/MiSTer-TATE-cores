@@ -3,7 +3,8 @@
 The modified MiSTer core files and their source, as installed by the MiSTer-TATE script (https://github.com/rtype-cpu/MiSTer-TATE).
 
 Each folder under `cores/` is one core: the core file (`.rbf`), `SOURCE.md` (upstream repository and commit, licence, what was changed,
-how to build), `changes.diff` (the change against that commit) and the licence text. The full source trees are attached
+how to build), `changes.diff` (the change against that commit), the licence text and `mra/`, the game files that start this core.
+Most are the authors' game files with only the core's name changed, some are this project's own versions. They keep their authors' terms. ROMs are not included. The full source trees are attached
 to the MiSTer-TATE release as `<core file name>-source.tar.gz`.
 
 `Main_MiSTer/` is the changed MiSTer main program that TATE Arcade runs, with its complete source.
