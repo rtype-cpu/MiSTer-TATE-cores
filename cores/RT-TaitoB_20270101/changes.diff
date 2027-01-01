@@ -1,0 +1,231 @@
+diff --git a/Arcade-TaitoB.qsf b/Arcade-TaitoB.qsf
+index 913e260..09c8bdc 100644
+--- a/Arcade-TaitoB.qsf
++++ b/Arcade-TaitoB.qsf
+@@ -48,7 +48,7 @@ set_global_assignment -name ECO_OPTIMIZE_TIMING ON
+ set_global_assignment -name PERIPHERY_TO_CORE_PLACEMENT_AND_ROUTING_OPTIMIZATION ON
+ set_global_assignment -name PHYSICAL_SYNTHESIS_ASYNCHRONOUS_SIGNAL_PIPELINING ON
+ set_global_assignment -name ALM_REGISTER_PACKING_EFFORT MEDIUM
+-set_global_assignment -name SEED 1
++set_global_assignment -name SEED 3
+ 
+ set_global_assignment -name VERILOG_MACRO "MISTER_FB=1"
+ 
+diff --git a/Arcade-TaitoB.sv b/Arcade-TaitoB.sv
+index 82e9591..5132f54 100644
+--- a/Arcade-TaitoB.sv
++++ b/Arcade-TaitoB.sv
+@@ -1,3 +1,4 @@
++// Changed 2027-01-01 for RT-TaitoB: the menu has the DIP Switches page.
+ //============================================================================
+ //
+ //  Taito B System core for MiSTer (Arcade-TaitoB)
+@@ -70,6 +71,8 @@ localparam CONF_STR = {
+     "P1O[13:9],Analog Video H-Pos,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
+     "P1O[18:14],Analog Video V-Pos,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
+     "-;",
++    "DIP;",
++    "-;",
+     "O[33:32],Rotary Input,Joystick,Paddle,Spinner,D-Pad;",
+     "O[36:34],Rotary Sensitivity,100%,50%,25%,12%,6%,200%,150%,125%;",
+     "O[37],Rotary Invert,No,Yes;",
+diff --git a/releases/Ashura Blaster (Japan).mra b/releases/Ashura Blaster (Japan).mra
+index c27d8ff..c5b7606 100644
+--- a/releases/Ashura Blaster (Japan).mra	
++++ b/releases/Ashura Blaster (Japan).mra	
+@@ -45,7 +45,7 @@
+ 		<part crc="db953f37" name="c43-01"/>
+ 	</rom>
+ 
+-	<switches default="fffe">
++	<switches default="feff">
+ 		<dip name="Cabinet" bits="0" values="0,1" ids="Upright,Cocktail"/>
+ 		<dip name="Flip Screen" bits="1" values="0,1" ids="On,Off"/>
+ 		<dip name="Service Mode" bits="2" values="0,1" ids="On,Off"/>
+diff --git a/releases/Ashura Blaster (US).mra b/releases/Ashura Blaster (US).mra
+index 0f429ca..1615fd8 100644
+--- a/releases/Ashura Blaster (US).mra	
++++ b/releases/Ashura Blaster (US).mra	
+@@ -45,7 +45,7 @@
+ 		<part crc="db953f37" name="c43-01"/>
+ 	</rom>
+ 
+-	<switches default="fffe">
++	<switches default="feff">
+ 		<dip name="Cabinet" bits="0" values="0,1" ids="Upright,Cocktail"/>
+ 		<dip name="Flip Screen" bits="1" values="0,1" ids="On,Off"/>
+ 		<dip name="Service Mode" bits="2" values="0,1" ids="On,Off"/>
+diff --git a/releases/Ashura Blaster (World).mra b/releases/Ashura Blaster (World).mra
+index 3423a04..bc4eb2b 100644
+--- a/releases/Ashura Blaster (World).mra	
++++ b/releases/Ashura Blaster (World).mra	
+@@ -45,7 +45,7 @@
+ 		<part crc="db953f37" name="c43-01"/>
+ 	</rom>
+ 
+-	<switches default="fffe">
++	<switches default="feff">
+ 		<dip name="Cabinet" bits="0" values="0,1" ids="Upright,Cocktail"/>
+ 		<dip name="Flip Screen" bits="1" values="0,1" ids="On,Off"/>
+ 		<dip name="Service Mode" bits="2" values="0,1" ids="On,Off"/>
+diff --git a/releases/Master of Weapon (Japan).mra b/releases/Master of Weapon (Japan).mra
+index 9e24290..e71519a 100644
+--- a/releases/Master of Weapon (Japan).mra	
++++ b/releases/Master of Weapon (Japan).mra	
+@@ -41,7 +41,7 @@
+ 		<part crc="2b1a946f" name="b72_07.30"/>
+ 	</rom>
+ 
+-	<switches default="fffe">
++	<switches default="feff">
+ 		<dip name="Cabinet" bits="0" values="0,1" ids="Upright,Cocktail"/>
+ 		<dip name="Flip Screen" bits="1" values="0,1" ids="On,Off"/>
+ 		<dip name="Service Mode" bits="2" values="0,1" ids="On,Off"/>
+diff --git a/releases/Master of Weapon (US).mra b/releases/Master of Weapon (US).mra
+index 48817ed..95a7298 100644
+--- a/releases/Master of Weapon (US).mra	
++++ b/releases/Master of Weapon (US).mra	
+@@ -41,7 +41,7 @@
+ 		<part crc="2b1a946f" name="b72_07.30"/>
+ 	</rom>
+ 
+-	<switches default="fffe">
++	<switches default="feff">
+ 		<dip name="Cabinet" bits="0" values="0,1" ids="Upright,Cocktail"/>
+ 		<dip name="Flip Screen" bits="1" values="0,1" ids="On,Off"/>
+ 		<dip name="Service Mode" bits="2" values="0,1" ids="On,Off"/>
+diff --git a/releases/Master of Weapon (World).mra b/releases/Master of Weapon (World).mra
+index bd37d27..8141186 100644
+--- a/releases/Master of Weapon (World).mra	
++++ b/releases/Master of Weapon (World).mra	
+@@ -41,7 +41,7 @@
+ 		<part crc="2b1a946f" name="b72_07.30"/>
+ 	</rom>
+ 
+-	<switches default="fffe">
++	<switches default="feff">
+ 		<dip name="Cabinet" bits="0" values="0,1" ids="Upright,Cocktail"/>
+ 		<dip name="Flip Screen" bits="1" values="0,1" ids="On,Off"/>
+ 		<dip name="Service Mode" bits="2" values="0,1" ids="On,Off"/>
+diff --git a/releases/Silent Dragon (Japan).mra b/releases/Silent Dragon (Japan).mra
+index 8c99ca8..a5c2876 100644
+--- a/releases/Silent Dragon (Japan).mra	
++++ b/releases/Silent Dragon (Japan).mra	
+@@ -53,7 +53,7 @@
+ 		<part crc="e0de5c39" name="east-02.ic3"/>
+ 	</rom>
+ 
+-	<switches default="bfff">
++	<switches default="ffbf">
+ 		<dip name="Unused" bits="0" values="0,1" ids="On,Off"/>
+ 		<dip name="Flip Screen" bits="1" values="0,1" ids="On,Off"/>
+ 		<dip name="Service Mode" bits="2" values="0,1" ids="On,Off"/>
+diff --git a/releases/Silent Dragon (US).mra b/releases/Silent Dragon (US).mra
+index c98b9bc..fc1b728 100644
+--- a/releases/Silent Dragon (US).mra	
++++ b/releases/Silent Dragon (US).mra	
+@@ -53,7 +53,7 @@
+ 		<part crc="e0de5c39" name="east-02.ic3"/>
+ 	</rom>
+ 
+-	<switches default="bfff">
++	<switches default="ffbf">
+ 		<dip name="Unused" bits="0" values="0,1" ids="On,Off"/>
+ 		<dip name="Flip Screen" bits="1" values="0,1" ids="On,Off"/>
+ 		<dip name="Service Mode" bits="2" values="0,1" ids="On,Off"/>
+diff --git a/releases/Silent Dragon (World).mra b/releases/Silent Dragon (World).mra
+index 3faa1e2..6f1c190 100644
+--- a/releases/Silent Dragon (World).mra	
++++ b/releases/Silent Dragon (World).mra	
+@@ -53,7 +53,7 @@
+ 		<part crc="e0de5c39" name="east-02.ic3"/>
+ 	</rom>
+ 
+-	<switches default="bfff">
++	<switches default="ffbf">
+ 		<dip name="Unused" bits="0" values="0,1" ids="On,Off"/>
+ 		<dip name="Flip Screen" bits="1" values="0,1" ids="On,Off"/>
+ 		<dip name="Service Mode" bits="2" values="0,1" ids="On,Off"/>
+diff --git a/releases/Space Invaders DX (Japan, v2.0).mra b/releases/Space Invaders DX (Japan, v2.0).mra
+index 16e5e4d..b709df1 100644
+--- a/releases/Space Invaders DX (Japan, v2.0).mra	
++++ b/releases/Space Invaders DX (Japan, v2.0).mra	
+@@ -41,7 +41,7 @@
+ 		<part crc="218f31a4" name="d89-03.ic15"/>
+ 	</rom>
+ 
+-	<switches default="fffe">
++	<switches default="feff">
+ 		<dip name="Cabinet" bits="0" values="0,1" ids="Upright,Cocktail"/>
+ 		<dip name="Flip Screen" bits="1" values="0,1" ids="On,Off"/>
+ 		<dip name="Service Mode" bits="2" values="0,1" ids="On,Off"/>
+diff --git a/releases/Yukiwo (World, prototype).mra b/releases/Yukiwo (World, prototype).mra
+index 391ba72..ccfe5be 100644
+--- a/releases/Yukiwo (World, prototype).mra	
++++ b/releases/Yukiwo (World, prototype).mra	
+@@ -50,7 +50,7 @@
+ 		<part crc="8632adb7" name="ic30-snd.bin"/>
+ 	</rom>
+ 
+-	<switches default="fffe">
++	<switches default="feff">
+ 		<dip name="Cabinet" bits="0" values="0,1" ids="Upright,Cocktail"/>
+ 		<dip name="Flip Screen" bits="1" values="0,1" ids="On,Off"/>
+ 		<dip name="Service Mode" bits="2" values="0,1" ids="On,Off"/>
+diff --git a/rtl/tc0180vcu_fb.sv b/rtl/tc0180vcu_fb.sv
+index e475f57..2c8a339 100644
+--- a/rtl/tc0180vcu_fb.sv
++++ b/rtl/tc0180vcu_fb.sv
+@@ -1,3 +1,4 @@
++// Changed 2026-12-31 for RT-TaitoB: a started DDR3 write burst is finished before a reset takes effect.
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ // Taito B System core for MiSTer (Arcade-TaitoB). AI-generated; see README for credits.
+ //
+@@ -208,10 +209,15 @@ reg  [7:0] sc_fetch_line, sc_erase_line, sc_extra_line;
+ reg        sc_page, sc_do_erase, sc_do_extra;
+ reg        sc_wr_sel;      // half of the line buffer this fetch is filling
+ 
++// A write burst that has started always runs to its last beat, also when the core is reset
++// meanwhile (every ROM load and the OSD's Reset do that). The HPS side of the DDR3 port counts
++// the beats: one burst cut short leaves the port dead for every core until MiSTer restarts.
++wire sc_in_burst = (sstate == SC_ER_DATA) || (sstate == SC_EX_DATA);
++
+ always_ff @(posedge clk) begin
+     lb_we <= 1'b0;
+ 
+-    if (reset) begin
++    if (reset && !sc_in_burst) begin
+         sstate            <= SC_IDLE;
+         ddr_scan.acquire  <= 1'b0;
+         ddr_scan.read     <= 1'b0;
+diff --git a/sys/f2sdram_safe_terminator.sv b/sys/f2sdram_safe_terminator.sv
+index 3586365..ea6f9c5 100644
+--- a/sys/f2sdram_safe_terminator.sv
++++ b/sys/f2sdram_safe_terminator.sv
+@@ -1,3 +1,4 @@
++// Changed 2026-12-31 for RT-TaitoB: updated to the version of Template_MiSTer.
+ // ============================================================================
+ //
+ //                f2sdram_safe_terminator for MiSTer platform
+@@ -126,7 +127,7 @@ wire next_state_write;
+ 
+ wire burst_write_start     = !state_write  && next_state_write;
+ wire valid_write_data      = state_write && !waitrequest_master;
+-wire burst_write_end       = state_write && (write_burstcounter == write_burstcount_latch - 1'd1);
++wire burst_write_end       = valid_write_data && (write_burstcounter == write_burstcount_latch - 1'd1);
+ wire valid_non_burst_write = !state_write && write_slave && (burstcount_slave == 1) && !waitrequest_master;
+ 
+ reg [BURSTCOUNT_WIDTH-1:0] write_burstcounter     = 0;
+@@ -216,8 +217,10 @@ always_ff @(posedge clk) begin
+ 
+ 	if (write_terminating) begin
+ 		// Continue write transaction until the end
+-		if (!waitrequest_master) write_terminate_counter <= write_terminate_counter + 1'd1;
+-		if (write_terminate_counter == burstcount_latch - 1'd1) write_terminating <= 0;
++		if (!waitrequest_master) begin
++			write_terminate_counter <= write_terminate_counter + 1'd1;
++			if (write_terminate_counter == burstcount_latch - 1'd1) write_terminating <= 0;
++		end
+ 	end
+ end
+ 
