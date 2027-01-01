@@ -4,8 +4,12 @@ The modified MiSTer core files and their source, as installed by the MiSTer-TATE
 
 Each folder under `cores/` is one core: the core file (`.rbf`), `SOURCE.md` (upstream repository and commit, licence, what was changed,
 how to build), `changes.diff` (the change against that commit), the licence text and `mra/`, the game files that start this core.
-Most are the authors' game files with only the core's name changed, some are this project's own versions. They keep their authors' terms. ROMs are not included. The full source trees are attached
-to the MiSTer-TATE release as `<core file name>-source.tar.gz`.
+Most are the authors' game files with only the core's name changed, some are this project's own versions. They keep their authors' terms. ROMs are not included.
+
+The complete source of each core is a file named `<core file name>-source.tar.gz`. RT-FireTrap, RT-JalecoMS32_20261231 and RT-TaitoB have it in their
+own folder. For the others it is attached to the MiSTer-TATE release, next to the cores pack.
+
+A folder with a `README.md` has news about that core, such as a newer build or an author's own core that replaced it.
 
 `Main_MiSTer/` is the changed MiSTer main program that TATE Arcade runs, with its complete source.
 
@@ -15,9 +19,8 @@ only the small changes listed here were added.
 ## Credits, licences and source
 
 This script and its game data are under the MIT licence. Each modified core is a separate work: it is built from
-its author's public source with a small change, and it stays under that core's own licence, as listed below. The
-change is released under the core's own licence. The complete source of each file is in the release, next to the cores pack, as
-`<core file name>-source.tar.gz`.
+its author's public source, nearly always with a small change, and it stays under that core's own licence, as listed below. The
+change is released under the core's own licence.
 
 Where the Licence column says "none stated", the author's repository gives no licence. Those cores are included with
 credit to their authors, who keep all rights; anyone who wants to reuse them should ask the author.
@@ -71,6 +74,7 @@ credit to their authors, who keep all rights; anyone who wants to reuse them sho
 | RT-Suna8bit_20261214 | [meathax/meatsauce](https://github.com/meathax/meatsauce) @ 00383ea | meathax | none stated upstream | Brick Zone: Flip Screen DIP no longer black, whole picture turned (5 code lines) |
 | RT-SuperBreakout-AddFlip_20261212b | [MiSTer-devel/Arcade-SuperBreakout_MiSTer](https://github.com/MiSTer-devel/Arcade-SuperBreakout_MiSTer) @ ec08090 | see the repository | GPL-3.0 | added flip: video counters mirrored, no buffer (OSD Flip 180 (added)) |
 | RT-TaitoAsuka_20261213 | [MiSTer-devel/Arcade-TaitoAsuka_MiSTer](https://github.com/MiSTer-devel/Arcade-TaitoAsuka_MiSTer) @ 747a777 | rmonic79 | GPL-2.0 | flipped text layer 7 px offset fixed (2 lines) |
+| RT-TaitoB_20270101 | [Mezzow/Arcade-TaitoB_MiSTer](https://github.com/Mezzow/Arcade-TaitoB_MiSTer) @ a221321 | Mezzow | GPL-3.0 as a whole | a started DDR3 write is finished before a reset takes effect: the sprites could be gone until a restart; DIP Switches page added to the menu; swapped DIP defaults corrected in the .mra files; not a flip |
 | RT-TaitoF2_20261213 | [MiSTer-devel/Arcade-TaitoF2_MiSTer](https://github.com/MiSTer-devel/Arcade-TaitoF2_MiSTer) @ 664dbb7 | see the repository | GPL-2.0 | Drift Out (Cameltry conversion): program ROM map 256 KB to 512 KB (1 line), not a flip |
 | RT-Tank-AddFlip_20261212 | [MiSTer-devel/Arcade-Tank_MiSTer](https://github.com/MiSTer-devel/Arcade-Tank_MiSTer) @ 7a29460 | RetroShrimp | GPL-3.0-or-later | added flip: field store read backwards, one field late (OSD Flip 180 (added)) |
 | RT-TankBattalion-AddFlip_20261212b | [MiSTer-devel/Arcade-TankBattalion_MiSTer](https://github.com/MiSTer-devel/Arcade-TankBattalion_MiSTer) @ d176dad | MiSTerRetroWolf | none stated upstream | added flip: video counters mirrored, no buffer (OSD Flip Screen (added)) |
@@ -96,4 +100,3 @@ credit to their authors, who keep all rights; anyone who wants to reuse them sho
 | RT-mcatadv_20261213 | [decoryah/Arcade-MagicalCatAdventure_Nostradamus_MiSTer](https://github.com/decoryah/Arcade-MagicalCatAdventure_Nostradamus_MiSTer) @ 21d1c8b | decoryah | GPL-3.0 | flipped background scroll fixed (adds the game's constants instead of negating), sprites 2 px |
 | RT-rmGalivan_20261213 | [rmonic79/rm-Galivan_MiSTer](https://github.com/rmonic79/rm-Galivan_MiSTer) @ 479ecb9 | rmonic79 | GPL-2.0 | flipped sprites no longer turned twice (4 lines) |
 | RT-rmTaitoAsuka_20261213 | [rmonic79/rm-TaitoAsuka_MiSTer](https://github.com/rmonic79/rm-TaitoAsuka_MiSTer) @ 9f09620 | rmonic79 | GPL-2.0 | flipped text layer 7 px offset fixed (2 lines) |
-| RT-TaitoB_20270101 | [Mezzow/Arcade-TaitoB_MiSTer](https://github.com/Mezzow/Arcade-TaitoB_MiSTer) @ a221321 | Mezzow | GPL-3.0 as a whole | a started DDR3 write is finished before a reset takes effect: the sprites could be gone until a restart; DIP Switches page added to the menu; swapped DIP defaults corrected in the .mra files; not a flip |
