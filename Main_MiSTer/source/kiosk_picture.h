@@ -16,8 +16,10 @@ void kiosk_picture_show(const char *core);
 bool kiosk_picture_held();
 // The status bits that go to the core: the picture stays on while it is held.
 void kiosk_picture_status(char *status);
-// The size this program wants for the framebuffer. True when it has it already: setting it again would clear the picture.
-bool kiosk_picture_size(int width, int height);
+// The size this program wants for the framebuffer.
+void kiosk_picture_size(int width, int height);
+// It has it already: setting it again would clear the picture.
+bool kiosk_picture_same(int width, int height);
 void kiosk_picture_release();
 void kiosk_picture_poll();
 

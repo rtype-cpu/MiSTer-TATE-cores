@@ -1510,10 +1510,10 @@ index 0000000..7344441
 +#endif
 diff --git a/kiosk_picture.cpp b/kiosk_picture.cpp
 new file mode 100644
-index 0000000..a0b2d28
+index 0000000..4afb947
 --- /dev/null
 +++ b/kiosk_picture.cpp
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,465 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <strings.h>
@@ -1591,11 +1591,12 @@ index 0000000..a0b2d28
 +	if (!fclose(f) && written) rename(KIOSK_PICTURE_FILE ".new", KIOSK_PICTURE_FILE);
 +}
 +
-+bool kiosk_picture_size(int width, int height)
++void kiosk_picture_size(int width, int height)
 +{
 +	if (is_menu()) write_note(width, height);
-+	return kiosk_locked() && same_mode(width, height);
 +}
++
++bool kiosk_picture_same(int width, int height) { return same_mode(width, height); }
 +
 +void kiosk_picture_prepare(bool menu)
 +{
@@ -1980,10 +1981,10 @@ index 0000000..a0b2d28
 +}
 diff --git a/kiosk_picture.h b/kiosk_picture.h
 new file mode 100644
-index 0000000..939f803
+index 0000000..b915b21
 --- /dev/null
 +++ b/kiosk_picture.h
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,48 @@
 +#ifndef KIOSK_PICTURE_H
 +#define KIOSK_PICTURE_H
 +
@@ -2002,8 +2003,10 @@ index 0000000..939f803
 +bool kiosk_picture_held();
 +// The status bits that go to the core: the picture stays on while it is held.
 +void kiosk_picture_status(char *status);
-+// The size this program wants for the framebuffer. True when it has it already: setting it again would clear the picture.
-+bool kiosk_picture_size(int width, int height);
++// The size this program wants for the framebuffer.
++void kiosk_picture_size(int width, int height);
++// It has it already: setting it again would clear the picture.
++bool kiosk_picture_same(int width, int height);
 +void kiosk_picture_release();
 +void kiosk_picture_poll();
 +
@@ -2469,18 +2472,30 @@ index 59a79a2..3454136 100644
  
  		//special reset for some cores
 diff --git a/video.cpp b/video.cpp
-index 4ab0228..26cf925 100644
+index 4ab0228..80c2db2 100644
 --- a/video.cpp
 +++ b/video.cpp
-@@ -28,6 +28,7 @@
+@@ -28,6 +28,8 @@
  #include "profiling.h"
  #include "offload.h"
  #include "hdmi_cec.h"
++#include "kiosk.h"
 +#include "kiosk_picture.h"
  
  #include "support.h"
  #include "support/arcade/mra_loader.h"
-@@ -1965,6 +1966,13 @@ static bool read_edid_segment(uint8_t segment, uint8_t *buf)
+@@ -83,7 +85,10 @@ static int brd_x = 0;
+ static int brd_y = 0;
+ 
+ static int menu_bg = 0;
++static bool menu_bg_behind = false;  // drawn while the Linux framebuffer is on the screen, which stays there
+ static int menu_bgn = 0;
++static bool screen_back = false;     // video_reinit: an HDMI screen was plugged in or switched on
++static char script_mode[128] = {};   // for a script that has set its own framebuffer size: the fb_cmd for that size
+ 
+ VideoInfo current_video_info;
+ 
+@@ -1965,6 +1970,13 @@ static bool read_edid_segment(uint8_t segment, uint8_t *buf)
  	return false;
  }
  
@@ -2494,7 +2509,7 @@ index 4ab0228..26cf925 100644
  static int read_edid(bool force = false)
  {
  	if (force) edid_audio = EDID_STALE;
-@@ -1981,7 +1989,8 @@ static int read_edid(bool force = false)
+@@ -1981,7 +1993,8 @@ static int read_edid(bool force = false)
  	{
  		//Test if adv7513 senses hdmi clock. If not, don't bother with the edid query
  		int hpd_state = i2c_smbus_read_byte_data(hdmi_main_fd, 0x42);
@@ -2504,7 +2519,7 @@ index 4ab0228..26cf925 100644
  		{
  			raw_edid_mfg_id_valid = false;
  			return 0;
-@@ -2305,9 +2314,12 @@ static void set_vrr_mode()
+@@ -2305,9 +2318,12 @@ static void set_vrr_mode()
  	if (is_menu()) use_vrr = 0;
  }
  
@@ -2517,7 +2532,7 @@ index 4ab0228..26cf925 100644
  
  	setGamma();
  	setScaler();
-@@ -2371,6 +2383,7 @@ static void video_set_mode(vmode_custom_t *v, double Fpix)
+@@ -2371,6 +2387,7 @@ static void video_set_mode(vmode_custom_t *v, double Fpix)
  	}
  
  	printf("Send HDMI parameters:\n");
@@ -2525,7 +2540,7 @@ index 4ab0228..26cf925 100644
  	spi_uio_cmd_cont(UIO_SET_VIDEO);
  	printf("video: ");
  	for (int i = 1; i <= 8; i++)
-@@ -2525,7 +2538,7 @@ static void fb_init()
+@@ -2525,7 +2542,7 @@ static void fb_init()
  			printf("Unable to mmap FB!\n");
  		}
  	}
@@ -2534,7 +2549,26 @@ index 4ab0228..26cf925 100644
  }
  
  // Structure to hold DAC configuration
-@@ -3488,6 +3501,7 @@ void video_mode_adjust(bool force)
+@@ -2829,6 +2846,7 @@ void video_reinit()
+ 	}
+ 
+ 	printf("*** Video re-initialization.\n");
++	screen_back = true;
+ 
+ 	hdmi_config_init();
+ 	// re-init resets 0x17/0x3B/0x3C - re-apply, or video stays black if any of them changed
+@@ -2843,7 +2861,10 @@ void video_reinit()
+ 	video_set_mode(&v_def, 0);
+ 	user_io_send_buttons(1);
+ 	video_mode_adjust(1);
++	menu_bg_behind = is_menu() && video_fb_state();     // the game list or a script is on the screen
+ 	video_menu_bg(-1);
++	menu_bg_behind = false;
++	screen_back = false;
+ }
+ 
+ void tmds_power(int on)
+@@ -3488,6 +3509,7 @@ void video_mode_adjust(bool force)
  {
  	static bool rep_force = false;
  	if (force) rep_force = true;
@@ -2542,28 +2576,74 @@ index 4ab0228..26cf925 100644
  
  	VideoInfo video_info = current_video_info;
  
-@@ -3637,6 +3651,7 @@ static void fb_write_module_params()
+@@ -3637,9 +3659,12 @@ static void fb_write_module_params()
  	int width = con_width;
  	int height = con_height;
  	int font = !con_crt ? 0 : (height < 400) ? 8 : 16;
-+	if (kiosk_picture_size(width, height)) return;
++	kiosk_picture_size(width, height);
++	bool keep = kiosk_locked() || screen_back;
  
  	offload_add_work([=]
  	{
-@@ -3660,6 +3675,12 @@ void video_fb_enable(int enable, int n)
++		if (keep && kiosk_picture_same(width, height)) return;      // here: a size set just before this one has to be in place
+ 		FILE *fp = fopen("/sys/module/MiSTer_fb/parameters/mode", "wt");
+ 		if (fp)
+ 		{
+@@ -3659,6 +3684,13 @@ static void fb_write_module_params()
+ void video_fb_enable(int enable, int n)
  {
  	PROFILE_FUNCTION();
- 
++	script_mode[0] = 0;
++
 +	if (kiosk_picture_held())
 +	{
 +		enable = 1;
 +		n = 0;
 +	}
-+
+ 
  	if (fb_base)
  	{
- 		int res = spi_uio_cmd_cont(UIO_SET_FBUF);
-@@ -4510,6 +4531,63 @@ void video_cmd(char *cmd)
+@@ -3772,6 +3804,13 @@ static void video_fb_config()
+ 	brd_x = cfg.vscale_border / fb_scale_x;
+ 	brd_y = cfg.vscale_border / fb_scale_y;
+ 
++	if (screen_back && script_mode[0] && is_menu() && video_fb_state())
++	{
++		// The script goes on drawing in its own size. Only the place on the new screen is set, its picture stays.
++		video_cmd(script_mode);
++		return;
++	}
++
+ 	if (fb_enabled) video_fb_enable(1, fb_num);
+ 
+ 	fb_write_module_params();
+@@ -4326,7 +4365,8 @@ void video_menu_bg(int n, int idle)
+ 		//printf("**** BG DEBUG END ****\n");
+ 	}
+ 
+-	video_fb_enable(0);
++	if (menu_bg_behind && script_mode[0]) return;     // video_fb_config has put it back
++	video_fb_enable(menu_bg_behind);
+ }
+ 
+ void dbg_draw_cursor(int x, int y)
+@@ -4496,7 +4536,14 @@ void video_cmd(char *cmd)
+ 			spi_w(stride);         // stride
+ 			DisableIO();
+ 
+-			if (cmd[6] != '2')
++			if (!screen_back)
++			{
++				bool own = width != con_width || height != con_height || fmt != 8888;
++				script_mode[0] = 0;
++				if (own) snprintf(script_mode, sizeof(script_mode), "fb_cmd1 %d %d %d %d", fmt, rb, width, height);
++			}
++
++			if (cmd[6] != '2' && !screen_back)
+ 			{
+ 				static char cmd[256];
+ 				sprintf(cmd, "echo %d %d %d %d %d >/sys/module/MiSTer_fb/parameters/mode", fmt, rb, width, height, stride);
+@@ -4510,6 +4557,63 @@ void video_cmd(char *cmd)
  	}
  }
  

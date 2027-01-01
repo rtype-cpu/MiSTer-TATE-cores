@@ -75,11 +75,12 @@ static void write_note(int width, int height)
 	if (!fclose(f) && written) rename(KIOSK_PICTURE_FILE ".new", KIOSK_PICTURE_FILE);
 }
 
-bool kiosk_picture_size(int width, int height)
+void kiosk_picture_size(int width, int height)
 {
 	if (is_menu()) write_note(width, height);
-	return kiosk_locked() && same_mode(width, height);
 }
+
+bool kiosk_picture_same(int width, int height) { return same_mode(width, height); }
 
 void kiosk_picture_prepare(bool menu)
 {

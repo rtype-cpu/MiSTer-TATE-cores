@@ -28,6 +28,7 @@
 #include "profiling.h"
 #include "offload.h"
 #include "hdmi_cec.h"
+#include "kiosk.h"
 #include "kiosk_picture.h"
 
 #include "support.h"
@@ -84,7 +85,10 @@ static int brd_x = 0;
 static int brd_y = 0;
 
 static int menu_bg = 0;
+static bool menu_bg_behind = false;  // drawn while the Linux framebuffer is on the screen, which stays there
 static int menu_bgn = 0;
+static bool screen_back = false;     // video_reinit: an HDMI screen was plugged in or switched on
+static char script_mode[128] = {};   // for a script that has set its own framebuffer size: the fb_cmd for that size
 
 VideoInfo current_video_info;
 
@@ -2842,6 +2846,7 @@ void video_reinit()
 	}
 
 	printf("*** Video re-initialization.\n");
+	screen_back = true;
 
 	hdmi_config_init();
 	// re-init resets 0x17/0x3B/0x3C - re-apply, or video stays black if any of them changed
@@ -2856,7 +2861,10 @@ void video_reinit()
 	video_set_mode(&v_def, 0);
 	user_io_send_buttons(1);
 	video_mode_adjust(1);
+	menu_bg_behind = is_menu() && video_fb_state();     // the game list or a script is on the screen
 	video_menu_bg(-1);
+	menu_bg_behind = false;
+	screen_back = false;
 }
 
 void tmds_power(int on)
@@ -3651,10 +3659,12 @@ static void fb_write_module_params()
 	int width = con_width;
 	int height = con_height;
 	int font = !con_crt ? 0 : (height < 400) ? 8 : 16;
-	if (kiosk_picture_size(width, height)) return;
+	kiosk_picture_size(width, height);
+	bool keep = kiosk_locked() || screen_back;
 
 	offload_add_work([=]
 	{
+		if (keep && kiosk_picture_same(width, height)) return;      // here: a size set just before this one has to be in place
 		FILE *fp = fopen("/sys/module/MiSTer_fb/parameters/mode", "wt");
 		if (fp)
 		{
@@ -3674,6 +3684,7 @@ static void fb_write_module_params()
 void video_fb_enable(int enable, int n)
 {
 	PROFILE_FUNCTION();
+	script_mode[0] = 0;
 
 	if (kiosk_picture_held())
 	{
@@ -3792,6 +3803,13 @@ static void video_fb_config()
 
 	brd_x = cfg.vscale_border / fb_scale_x;
 	brd_y = cfg.vscale_border / fb_scale_y;
+
+	if (screen_back && script_mode[0] && is_menu() && video_fb_state())
+	{
+		// The script goes on drawing in its own size. Only the place on the new screen is set, its picture stays.
+		video_cmd(script_mode);
+		return;
+	}
 
 	if (fb_enabled) video_fb_enable(1, fb_num);
 
@@ -4347,7 +4365,8 @@ void video_menu_bg(int n, int idle)
 		//printf("**** BG DEBUG END ****\n");
 	}
 
-	video_fb_enable(0);
+	if (menu_bg_behind && script_mode[0]) return;     // video_fb_config has put it back
+	video_fb_enable(menu_bg_behind);
 }
 
 void dbg_draw_cursor(int x, int y)
@@ -4517,7 +4536,14 @@ void video_cmd(char *cmd)
 			spi_w(stride);         // stride
 			DisableIO();
 
-			if (cmd[6] != '2')
+			if (!screen_back)
+			{
+				bool own = width != con_width || height != con_height || fmt != 8888;
+				script_mode[0] = 0;
+				if (own) snprintf(script_mode, sizeof(script_mode), "fb_cmd1 %d %d %d %d", fmt, rb, width, height);
+			}
+
+			if (cmd[6] != '2' && !screen_back)
 			{
 				static char cmd[256];
 				sprintf(cmd, "echo %d %d %d %d %d >/sys/module/MiSTer_fb/parameters/mode", fmt, rb, width, height, stride);

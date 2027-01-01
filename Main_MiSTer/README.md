@@ -6,7 +6,7 @@
 General Public License, version 3, like the original (`source/LICENSE`).
 
 - Based on Main_MiSTer commit `161b4ef94d3ec1ce48c3ea1af2b44683ab81b256` (2026-12-22)
-- Modified on 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-28 and 2026-12-29
+- Modified on 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-28, 2026-12-29 and 2027-01-02
 - `source/`: the complete source, without the original's `releases` folder of ready-made programs
 - `changes.diff`: the changes against that commit
 
@@ -29,7 +29,7 @@ General Public License, version 3, like the original (`source/LICENSE`).
 | `input.cpp` | the menu button does nothing while the lock is on; Start is watched; `kiosk_fb` in `/dev/MiSTer_cmd`; every use of the controls is passed to `kiosk_input.cpp`; the buttons go through `kiosk_coin.cpp` on their way to the game; `load_core` goes through `kiosk.cpp` |
 | `support/arcade/mra_loader.cpp`, `support/arcade/mra_loader.h` | tells whether a game has a save file |
 | `fpga_io.cpp` | calls `kiosk_picture.cpp` before a core is loaded or the MiSTer restarts, and when a core has been loaded |
-| `video.cpp`, `video.h` | the framebuffer stays on and keeps its picture while `kiosk_picture.cpp` holds it; another output size for a while; tells whether an HDMI screen answered when MiSTer read its data |
+| `video.cpp`, `video.h` | the framebuffer stays on and keeps its picture while `kiosk_picture.cpp` holds it; another output size for a while; tells whether an HDMI screen answered when MiSTer read its data; the game list or a script stays on the screen, in its own size, when an HDMI screen comes back |
 | `audio.cpp`, `audio.h` | no sound while a game is kept silent; the game list's volume for a game counts as long as the user has set none for it; the volumes the user set stay as they are |
 
 The lock is off while the file `/tmp/kiosk_unlock` exists. When somebody left the game list for MiSTer's menu, the file holds the
