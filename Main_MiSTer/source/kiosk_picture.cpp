@@ -11,6 +11,7 @@
 #include "shmem.h"
 #include "kiosk.h"
 #include "kiosk_picture.h"
+#include "kiosk_start.h"
 
 #define SHOWN_FILE  "/tmp/kiosk_picture_shown"             // from the old program to the new one: the picture is on
 #define WRONG_FILE  "/tmp/kiosk_wrong_rate"                // a CRT's page once wasn't at 15 kHz: none any more until a restart
@@ -142,6 +143,13 @@ bool kiosk_picture_held()
 	return held;
 }
 
+void kiosk_picture_hold(int ms)
+{
+	kiosk_picture_held();
+	held = true;
+	held_end = GetTimer(ms);
+}
+
 void kiosk_picture_status(char *status)
 {
 	static note_t note = {};
@@ -160,6 +168,7 @@ void kiosk_picture_poll()
 {
 	if (!kiosk_picture_held() || (kiosk_locked() && !CheckTimer(held_end))) return;
 	kiosk_picture_release();
+	kiosk_start_over();
 	video_fb_enable(0);
 }
 

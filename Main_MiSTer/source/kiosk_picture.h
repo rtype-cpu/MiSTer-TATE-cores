@@ -14,6 +14,8 @@ void kiosk_picture_prepare(bool menu);
 void kiosk_picture_show(const char *core);
 // True from the start of the program in the menu core until the game list takes the screen.
 bool kiosk_picture_held();
+// Holds it at power-on, when no program before this one did.
+void kiosk_picture_hold(int ms);
 // The status bits that go to the core: the picture stays on while it is held.
 void kiosk_picture_status(char *status);
 // The size this program wants for the framebuffer.

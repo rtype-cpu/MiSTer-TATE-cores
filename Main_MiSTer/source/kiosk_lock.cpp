@@ -8,6 +8,7 @@
 #include "video.h"
 #include "kiosk_lock.h"
 #include "kiosk_picture.h"
+#include "kiosk_start.h"
 
 #define LIST_MS   90000     // the menu core is loaded and the game list still hasn't asked for the screen
 #define HANG_MS   60000     // the list has the screen and shows no sign of life
@@ -128,6 +129,7 @@ void kiosk_lock_poll()
 		no_list = true;
 		locked = false;
 		kiosk_picture_release();
+		kiosk_start_over();
 		video_fb_enable(0);
 	}
 }

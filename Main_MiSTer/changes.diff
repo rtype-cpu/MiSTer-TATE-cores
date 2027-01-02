@@ -1344,10 +1344,10 @@ index 0000000..8194d5c
 +#endif
 diff --git a/kiosk_lock.cpp b/kiosk_lock.cpp
 new file mode 100644
-index 0000000..a5a5155
+index 0000000..ef5a254
 --- /dev/null
 +++ b/kiosk_lock.cpp
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,135 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <time.h>
@@ -1358,6 +1358,7 @@ index 0000000..a5a5155
 +#include "video.h"
 +#include "kiosk_lock.h"
 +#include "kiosk_picture.h"
++#include "kiosk_start.h"
 +
 +#define LIST_MS   90000     // the menu core is loaded and the game list still hasn't asked for the screen
 +#define HANG_MS   60000     // the list has the screen and shows no sign of life
@@ -1478,6 +1479,7 @@ index 0000000..a5a5155
 +		no_list = true;
 +		locked = false;
 +		kiosk_picture_release();
++		kiosk_start_over();
 +		video_fb_enable(0);
 +	}
 +}
@@ -1510,10 +1512,10 @@ index 0000000..7344441
 +#endif
 diff --git a/kiosk_picture.cpp b/kiosk_picture.cpp
 new file mode 100644
-index 0000000..4afb947
+index 0000000..d2a0b89
 --- /dev/null
 +++ b/kiosk_picture.cpp
-@@ -0,0 +1,465 @@
+@@ -0,0 +1,474 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <strings.h>
@@ -1527,6 +1529,7 @@ index 0000000..4afb947
 +#include "shmem.h"
 +#include "kiosk.h"
 +#include "kiosk_picture.h"
++#include "kiosk_start.h"
 +
 +#define SHOWN_FILE  "/tmp/kiosk_picture_shown"             // from the old program to the new one: the picture is on
 +#define WRONG_FILE  "/tmp/kiosk_wrong_rate"                // a CRT's page once wasn't at 15 kHz: none any more until a restart
@@ -1658,6 +1661,13 @@ index 0000000..4afb947
 +	return held;
 +}
 +
++void kiosk_picture_hold(int ms)
++{
++	kiosk_picture_held();
++	held = true;
++	held_end = GetTimer(ms);
++}
++
 +void kiosk_picture_status(char *status)
 +{
 +	static note_t note = {};
@@ -1676,6 +1686,7 @@ index 0000000..4afb947
 +{
 +	if (!kiosk_picture_held() || (kiosk_locked() && !CheckTimer(held_end))) return;
 +	kiosk_picture_release();
++	kiosk_start_over();
 +	video_fb_enable(0);
 +}
 +
@@ -1981,10 +1992,10 @@ index 0000000..4afb947
 +}
 diff --git a/kiosk_picture.h b/kiosk_picture.h
 new file mode 100644
-index 0000000..b915b21
+index 0000000..e7f559d
 --- /dev/null
 +++ b/kiosk_picture.h
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,50 @@
 +#ifndef KIOSK_PICTURE_H
 +#define KIOSK_PICTURE_H
 +
@@ -2001,6 +2012,8 @@ index 0000000..b915b21
 +void kiosk_picture_show(const char *core);
 +// True from the start of the program in the menu core until the game list takes the screen.
 +bool kiosk_picture_held();
++// Holds it at power-on, when no program before this one did.
++void kiosk_picture_hold(int ms);
 +// The status bits that go to the core: the picture stays on while it is held.
 +void kiosk_picture_status(char *status);
 +// The size this program wants for the framebuffer.
@@ -2031,6 +2044,173 @@ index 0000000..b915b21
 +bool kiosk_loading_off();
 +// After that, when there was no core to load and the game goes on: the scaler gets the mode from before the page.
 +void kiosk_loading_stays();
++
++#endif
+diff --git a/kiosk_start.cpp b/kiosk_start.cpp
+new file mode 100644
+index 0000000..23f45ac
+--- /dev/null
++++ b/kiosk_start.cpp
+@@ -0,0 +1,138 @@
++#include <fcntl.h>
++#include <sched.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <linux/kd.h>
++#include <sys/ioctl.h>
++#include <sys/wait.h>
++#include "cfg.h"
++#include "fpga_io.h"
++#include "offload.h"
++#include "shmem.h"
++#include "user_io.h"
++#include "video.h"
++#include "kiosk.h"
++#include "kiosk_picture.h"
++#include "kiosk_start.h"
++
++#define PAGE_FILE   "starting.pic"  // first_page.py writes it: PAGE_MARK, 1 for square pixels, the border's color, then the pixels
++#define PAGE_MARK   0x31455441      // "ATE1"
++#define PAGE_WIDTH  320
++#define PAGE_HEIGHT 240
++#define BY_HAND     "open.ini"      // there when the list isn't to open at power-on
++#define PICTURE     0x22001000      // the framebuffer: video_fb_enable
++#define LIST_MS     100000          // the page stays at the longest: kiosk_lock.cpp takes it away before that
++
++static char folder[1024] = {};
++static bool page_up = false;
++
++static bool first_start()
++{
++	if (!is_menu() || !kiosk_locked()) return false;
++	// A list is there already: it was opened by a program that doesn't know KIOSK_STARTED_FILE.
++	bool late = !access(KIOSK_ALIVE_FILE, F_OK);
++	int fd = open(KIOSK_STARTED_FILE, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
++	if (fd < 0) return false;
++	close(fd);
++	return !late;
++}
++
++static const char *in_folder(const char *name)
++{
++	static char path[1100];
++	snprintf(path, sizeof(path), "%s/%s", folder, name);
++	return path;
++}
++
++static void console(int mode)
++{
++	int fd = open("/dev/tty1", O_RDWR | O_NOCTTY | O_CLOEXEC);
++	if (fd < 0) return;
++	ioctl(fd, KDSETMODE, mode);
++	close(fd);
++}
++
++// "early" tells start.sh that user-startup.sh will call it again.
++static void start_list()
++{
++	static char script[1100];
++	strcpy(script, in_folder("start.sh"));
++	if (access(script, R_OK)) return;
++	pid_t child = fork();
++	if (child > 0) waitpid(child, NULL, 0);
++	if (child) return;
++	setsid();
++	if (fork()) _exit(0);
++	cpu_set_t all;
++	CPU_ZERO(&all);
++	CPU_SET(0, &all);
++	CPU_SET(1, &all);
++	sched_setaffinity(0, sizeof(all), &all);
++	int none = open("/dev/null", O_RDWR);
++	for (int fd = 0; fd < 3; fd++) dup2(none, fd);
++	for (int fd = 3; fd < 1024; fd++) close(fd);
++	execl("/bin/sh", "sh", script, "early", NULL);
++	_exit(1);
++}
++
++void kiosk_start_page()
++{
++	if (!page_up) return;
++	int width = 0, height = 0;
++	FILE *note = fopen(KIOSK_PICTURE_FILE, "r");
++	if (!note) return;
++	int count = fscanf(note, "%d %d", &width, &height);
++	fclose(note);
++	if (count != 2 || width > 4096 || !kiosk_picture_held()) return;
++	uint32_t head[3];
++	FILE *f = fopen(in_folder(PAGE_FILE), "rb");
++	if (!f) return;
++	static uint32_t page[PAGE_HEIGHT][PAGE_WIDTH];
++	bool whole = fread(head, sizeof(head), 1, f) == 1 && head[0] == PAGE_MARK && fread(page, sizeof(page), 1, f) == 1;
++	fclose(f);
++	int down = height / PAGE_HEIGHT, along = head[1] ? down : 2;
++	if (head[1] && width / PAGE_WIDTH < down) down = along = width / PAGE_WIDTH;
++	if (!whole || down < 1 || width < PAGE_WIDTH * along) return;
++	uint32_t *screen = (uint32_t *)shmem_map(PICTURE, width * height * 4);
++	if (!screen) return;
++	int left = (width - PAGE_WIDTH * along) / 2, top = (height - PAGE_HEIGHT * down) / 2;
++	static uint32_t line[4096];
++	for (int y = 0; y < height; y++)
++	{
++		int row = y < top ? -1 : (y - top) / down;
++		bool inside = row >= 0 && row < PAGE_HEIGHT;
++		for (int x = 0; x < width; x++)
++		{
++			int column = x < left ? -1 : (x - left) / along;
++			line[x] = inside && column >= 0 && column < PAGE_WIDTH ? page[row][column] : head[1] ? head[2] : 0;
++		}
++		memcpy(screen + y * width, line, width * 4);
++	}
++	shmem_unmap(screen, width * height * 4);
++}
++
++void kiosk_start()
++{
++	if (!first_start()) return;
++	strncpy(folder, getappname(), sizeof(folder) - 1);
++	char *end = strrchr(folder, '/');
++	if (!end) return;
++	*end = 0;
++	if (!access(in_folder(BY_HAND), F_OK)) return;
++	start_list();
++	if (!cfg.fb_terminal || video_is_direct()) return;       // direct video: the page would change the output over from the core to the scaler this early
++	page_up = true;
++	console(KD_GRAPHICS);       // Linux writes its start-up lines there
++	kiosk_picture_hold(LIST_MS);
++	video_fb_enable(1);
++	offload_add_work(kiosk_start_page);     // after the work that sets the framebuffer's size, which clears it
++}
++
++void kiosk_start_over()
++{
++	if (page_up) console(KD_TEXT);
++	page_up = false;
++}
+diff --git a/kiosk_start.h b/kiosk_start.h
+new file mode 100644
+index 0000000..49fa2d2
+--- /dev/null
++++ b/kiosk_start.h
+@@ -0,0 +1,17 @@
++#ifndef KIOSK_START_H
++#define KIOSK_START_H
++
++// Power-on. The FPGA has the menu core, which draws noise, long before Linux gets to user-startup.sh: that comes last, after the
++// network and the services. This program is there early, so it shows the game list's "starting" page and starts the list itself.
++
++// Made here at the first start of this program after power-on. arcade_open.py makes it too when it starts the list itself.
++#define KIOSK_STARTED_FILE "/tmp/kiosk_started"
++
++// The menu core's settings are read and its video is set up. Does nothing after the first start.
++void kiosk_start();
++// Draws the page, for the worker that sets the framebuffer's size. Nothing when the page isn't up.
++void kiosk_start_page();
++// The page goes and no game list follows: Linux gets its console back.
++void kiosk_start_over();
 +
 +#endif
 diff --git a/kiosk_turned.cpp b/kiosk_turned.cpp
@@ -2399,20 +2579,21 @@ index ad5c0ff..0ee2022 100644
  
  mgl_struct* mgl_parse(const char *xml);
 diff --git a/user_io.cpp b/user_io.cpp
-index 59a79a2..3454136 100644
+index 59a79a2..77a1616 100644
 --- a/user_io.cpp
 +++ b/user_io.cpp
-@@ -42,6 +42,9 @@
+@@ -42,6 +42,10 @@
  #include "frame_timer.h"
  #include "scaler.h"
  #include "support.h"
 +#include "kiosk.h"
 +#include "kiosk_flip.h"
 +#include "kiosk_picture.h"
++#include "kiosk_start.h"
  
  sd_service_t sd_service = nullptr;
  void (*core_poll)() = nullptr;
-@@ -364,6 +367,7 @@ void user_io_status_set(const char *opt, uint32_t value, int ex)
+@@ -364,6 +368,7 @@ void user_io_status_set(const char *opt, uint32_t value, int ex)
  	cur_status[s] = (char)x;
  	if (e != s) cur_status[e] = (char)(x >> 8);
  
@@ -2420,7 +2601,7 @@ index 59a79a2..3454136 100644
  	if (!is_st())
  	{
  		uint32_t ext = minimig_core_extcfg();
-@@ -375,7 +379,10 @@ void user_io_status_set(const char *opt, uint32_t value, int ex)
+@@ -375,7 +380,10 @@ void user_io_status_set(const char *opt, uint32_t value, int ex)
  
  int user_io_status_save(const char *filename)
  {
@@ -2432,7 +2613,7 @@ index 59a79a2..3454136 100644
  }
  
  void user_io_status_reset()
-@@ -415,7 +422,7 @@ static void set_emu_mode(int mode)
+@@ -415,7 +423,7 @@ static void set_emu_mode(int mode)
  	case EMU_JOY0:
  		emu_led = 0x20;
  		user_io_set_kbd_led(HID_LED_NUM_LOCK | HID_LED_SCROLL_LOCK, HID_LED_NUM_LOCK);
@@ -2441,7 +2622,7 @@ index 59a79a2..3454136 100644
  		break;
  
  	case EMU_JOY1:
-@@ -1455,7 +1462,7 @@ void user_io_init(const char *path, const char *xml)
+@@ -1455,7 +1463,7 @@ void user_io_init(const char *path, const char *xml)
  
  	video_init();
  	if (strlen(cfg.font)) LoadFont(cfg.font);
@@ -2450,7 +2631,7 @@ index 59a79a2..3454136 100644
  
  	user_io_send_buttons(1);
  	if (xml && isXmlName(xml)) mgl_parse(xml);
-@@ -1487,7 +1494,9 @@ void user_io_init(const char *path, const char *xml)
+@@ -1487,7 +1495,9 @@ void user_io_init(const char *path, const char *xml)
  				}
  
  				if (xml && isXmlName(xml) == 2) mgl_apply_options(config_found);
@@ -2460,7 +2641,15 @@ index 59a79a2..3454136 100644
  			}
  
  			name = user_io_create_config_name();
-@@ -3099,7 +3108,10 @@ void user_io_send_buttons(char force)
+@@ -1499,6 +1509,7 @@ void user_io_init(const char *path, const char *xml)
+ 			else if (is_menu())
+ 			{
+ 				user_io_status_set("[4]", (cfg.menu_pal) ? 1 : 0);
++				kiosk_start();
+ 				if (cfg.fb_terminal) video_menu_bg(user_io_status_get("[3:1]"));
+ 				else user_io_status_set("[3:1]", 0);
+ 			}
+@@ -3099,7 +3110,10 @@ void user_io_send_buttons(char force)
  			if (sz & 0x4000) sz++;
  			else sz = 0x4000;
  			sdram_sz(sz);
@@ -2472,19 +2661,20 @@ index 59a79a2..3454136 100644
  
  		//special reset for some cores
 diff --git a/video.cpp b/video.cpp
-index 4ab0228..80c2db2 100644
+index 4ab0228..bbcda9a 100644
 --- a/video.cpp
 +++ b/video.cpp
-@@ -28,6 +28,8 @@
+@@ -28,6 +28,9 @@
  #include "profiling.h"
  #include "offload.h"
  #include "hdmi_cec.h"
 +#include "kiosk.h"
 +#include "kiosk_picture.h"
++#include "kiosk_start.h"
  
  #include "support.h"
  #include "support/arcade/mra_loader.h"
-@@ -83,7 +85,10 @@ static int brd_x = 0;
+@@ -83,7 +86,10 @@ static int brd_x = 0;
  static int brd_y = 0;
  
  static int menu_bg = 0;
@@ -2495,7 +2685,7 @@ index 4ab0228..80c2db2 100644
  
  VideoInfo current_video_info;
  
-@@ -1965,6 +1970,13 @@ static bool read_edid_segment(uint8_t segment, uint8_t *buf)
+@@ -1965,6 +1971,13 @@ static bool read_edid_segment(uint8_t segment, uint8_t *buf)
  	return false;
  }
  
@@ -2509,7 +2699,7 @@ index 4ab0228..80c2db2 100644
  static int read_edid(bool force = false)
  {
  	if (force) edid_audio = EDID_STALE;
-@@ -1981,7 +1993,8 @@ static int read_edid(bool force = false)
+@@ -1981,7 +1994,8 @@ static int read_edid(bool force = false)
  	{
  		//Test if adv7513 senses hdmi clock. If not, don't bother with the edid query
  		int hpd_state = i2c_smbus_read_byte_data(hdmi_main_fd, 0x42);
@@ -2519,7 +2709,7 @@ index 4ab0228..80c2db2 100644
  		{
  			raw_edid_mfg_id_valid = false;
  			return 0;
-@@ -2305,9 +2318,12 @@ static void set_vrr_mode()
+@@ -2305,9 +2319,12 @@ static void set_vrr_mode()
  	if (is_menu()) use_vrr = 0;
  }
  
@@ -2532,7 +2722,7 @@ index 4ab0228..80c2db2 100644
  
  	setGamma();
  	setScaler();
-@@ -2371,6 +2387,7 @@ static void video_set_mode(vmode_custom_t *v, double Fpix)
+@@ -2371,6 +2388,7 @@ static void video_set_mode(vmode_custom_t *v, double Fpix)
  	}
  
  	printf("Send HDMI parameters:\n");
@@ -2540,7 +2730,7 @@ index 4ab0228..80c2db2 100644
  	spi_uio_cmd_cont(UIO_SET_VIDEO);
  	printf("video: ");
  	for (int i = 1; i <= 8; i++)
-@@ -2525,7 +2542,7 @@ static void fb_init()
+@@ -2525,7 +2543,7 @@ static void fb_init()
  			printf("Unable to mmap FB!\n");
  		}
  	}
@@ -2549,7 +2739,7 @@ index 4ab0228..80c2db2 100644
  }
  
  // Structure to hold DAC configuration
-@@ -2829,6 +2846,7 @@ void video_reinit()
+@@ -2829,6 +2847,7 @@ void video_reinit()
  	}
  
  	printf("*** Video re-initialization.\n");
@@ -2557,7 +2747,7 @@ index 4ab0228..80c2db2 100644
  
  	hdmi_config_init();
  	// re-init resets 0x17/0x3B/0x3C - re-apply, or video stays black if any of them changed
-@@ -2843,7 +2861,10 @@ void video_reinit()
+@@ -2843,7 +2862,10 @@ void video_reinit()
  	video_set_mode(&v_def, 0);
  	user_io_send_buttons(1);
  	video_mode_adjust(1);
@@ -2568,7 +2758,7 @@ index 4ab0228..80c2db2 100644
  }
  
  void tmds_power(int on)
-@@ -3488,6 +3509,7 @@ void video_mode_adjust(bool force)
+@@ -3488,6 +3510,7 @@ void video_mode_adjust(bool force)
  {
  	static bool rep_force = false;
  	if (force) rep_force = true;
@@ -2576,7 +2766,7 @@ index 4ab0228..80c2db2 100644
  
  	VideoInfo video_info = current_video_info;
  
-@@ -3637,9 +3659,12 @@ static void fb_write_module_params()
+@@ -3637,9 +3660,12 @@ static void fb_write_module_params()
  	int width = con_width;
  	int height = con_height;
  	int font = !con_crt ? 0 : (height < 400) ? 8 : 16;
@@ -2589,7 +2779,14 @@ index 4ab0228..80c2db2 100644
  		FILE *fp = fopen("/sys/module/MiSTer_fb/parameters/mode", "wt");
  		if (fp)
  		{
-@@ -3659,6 +3684,13 @@ static void fb_write_module_params()
+@@ -3653,12 +3679,20 @@ static void fb_write_module_params()
+ 			snprintf(cmd, sizeof(cmd), "setfont -C /dev/tty%d /usr/share/consolefonts/lat1-%02d.psfu.gz", i, font);
+ 			system(cmd);
+ 		}
++		kiosk_start_page();                                  // the new size cleared it
+ 	});
+ }
+ 
  void video_fb_enable(int enable, int n)
  {
  	PROFILE_FUNCTION();
@@ -2603,7 +2800,7 @@ index 4ab0228..80c2db2 100644
  
  	if (fb_base)
  	{
-@@ -3772,6 +3804,13 @@ static void video_fb_config()
+@@ -3772,6 +3806,13 @@ static void video_fb_config()
  	brd_x = cfg.vscale_border / fb_scale_x;
  	brd_y = cfg.vscale_border / fb_scale_y;
  
@@ -2617,7 +2814,7 @@ index 4ab0228..80c2db2 100644
  	if (fb_enabled) video_fb_enable(1, fb_num);
  
  	fb_write_module_params();
-@@ -4326,7 +4365,8 @@ void video_menu_bg(int n, int idle)
+@@ -4326,7 +4367,8 @@ void video_menu_bg(int n, int idle)
  		//printf("**** BG DEBUG END ****\n");
  	}
  
@@ -2627,7 +2824,7 @@ index 4ab0228..80c2db2 100644
  }
  
  void dbg_draw_cursor(int x, int y)
-@@ -4496,7 +4536,14 @@ void video_cmd(char *cmd)
+@@ -4496,7 +4538,14 @@ void video_cmd(char *cmd)
  			spi_w(stride);         // stride
  			DisableIO();
  
@@ -2643,7 +2840,7 @@ index 4ab0228..80c2db2 100644
  			{
  				static char cmd[256];
  				sprintf(cmd, "echo %d %d %d %d %d >/sys/module/MiSTer_fb/parameters/mode", fmt, rb, width, height, stride);
-@@ -4510,6 +4557,63 @@ void video_cmd(char *cmd)
+@@ -4510,6 +4559,63 @@ void video_cmd(char *cmd)
  	}
  }
  

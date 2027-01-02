@@ -30,6 +30,7 @@
 #include "hdmi_cec.h"
 #include "kiosk.h"
 #include "kiosk_picture.h"
+#include "kiosk_start.h"
 
 #include "support.h"
 #include "support/arcade/mra_loader.h"
@@ -3678,6 +3679,7 @@ static void fb_write_module_params()
 			snprintf(cmd, sizeof(cmd), "setfont -C /dev/tty%d /usr/share/consolefonts/lat1-%02d.psfu.gz", i, font);
 			system(cmd);
 		}
+		kiosk_start_page();                                  // the new size cleared it
 	});
 }
 

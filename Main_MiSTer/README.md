@@ -24,12 +24,13 @@ General Public License, version 3, like the original (`source/LICENSE`).
 | `kiosk_coin.cpp`, `kiosk_coin.h` | new: Start puts a coin in first, while `/tmp/kiosk_start_coin` exists |
 | `kiosk_volume.cpp`, `kiosk_volume.h` | new: how much quieter or louder the game list wants the game it starts, from `/tmp/kiosk_volume` |
 | `kiosk_picture.cpp`, `kiosk_picture.h` | new: the picture of the game list, or black, shows from the moment the menu core runs, instead of its noise; what has to be on the card is written before a core is loaded; the list's loading page shows while a game's ROMs are copied, on a CRT by way of the scaler at 15 kHz |
+| `kiosk_start.cpp`, `kiosk_start.h` | new: at the first start after power-on, the "starting" page that Install drew shows instead of the menu core's noise, and the game list is started right away, without waiting for the network |
 | `menu.cpp` | the menu stays closed while the lock is on; *Reboot* in it opens a game list again that somebody left; MiSTer's messages stay off the game list, and its loading box off a game that starts: `kiosk_picture.cpp` gets its progress |
-| `user_io.cpp` | after a core's settings are loaded, the rotation option is set for such a game, and the options an MRA names in `<kiosk_flip>`; saved settings keep the user's values; the status bit that shows the framebuffer stays on while its picture is held; a core loaded again with Win+Shift and the reset button comes after a CRT has left the loading page; no note of the keyboard mode over a game that starts |
+| `user_io.cpp` | calls `kiosk_start.cpp` in the menu core; after a core's settings are loaded, the rotation option is set for such a game, and the options an MRA names in `<kiosk_flip>`; saved settings keep the user's values; the status bit that shows the framebuffer stays on while its picture is held; a core loaded again with Win+Shift and the reset button comes after a CRT has left the loading page; no note of the keyboard mode over a game that starts |
 | `input.cpp` | the menu button does nothing while the lock is on; Start is watched; `kiosk_fb` in `/dev/MiSTer_cmd`; every use of the controls is passed to `kiosk_input.cpp`; the buttons go through `kiosk_coin.cpp` on their way to the game; `load_core` goes through `kiosk.cpp` |
 | `support/arcade/mra_loader.cpp`, `support/arcade/mra_loader.h` | tells whether a game has a save file |
 | `fpga_io.cpp` | calls `kiosk_picture.cpp` before a core is loaded or the MiSTer restarts, and when a core has been loaded |
-| `video.cpp`, `video.h` | the framebuffer stays on and keeps its picture while `kiosk_picture.cpp` holds it; another output size for a while; tells whether an HDMI screen answered when MiSTer read its data; the game list or a script stays on the screen, in its own size, when an HDMI screen comes back |
+| `video.cpp`, `video.h` | the framebuffer stays on and keeps its picture while `kiosk_picture.cpp` holds it; another output size for a while; tells whether an HDMI screen answered when MiSTer read its data; the game list or a script stays on the screen, in its own size, when an HDMI screen comes back; a new framebuffer size set while one before it is still on its way isn't left out |
 | `audio.cpp`, `audio.h` | no sound while a game is kept silent; the game list's volume for a game counts as long as the user has set none for it; the volumes the user set stay as they are |
 
 The lock is off while the file `/tmp/kiosk_unlock` exists. When somebody left the game list for MiSTer's menu, the file holds the
@@ -68,12 +69,14 @@ With the Arm GNU toolchain 10.2-2020.11 (`arm-none-linux-gnueabihf`) in the PATH
 
 The result is `bin/MiSTer`; the release holds it as `vertical_menus/tate_arcade/MiSTer_kiosk`. The build puts its date and
 time into the program, so the checksum differs from build to build. To get the released file itself, set both to the ones of
-its build: `VDATE` comes from the `date` command (`261229`), and the compiler takes its time from
-`SOURCE_DATE_EPOCH=1798558200` (2026-12-29 15:30:00 UTC). The released file's sha256:
+its build: `VDATE` comes from the `date` command (`270102`), and the compiler takes its time from
+`SOURCE_DATE_EPOCH=1798861860` (2027-01-02 03:51:00 UTC). The released file's sha256:
 
-    89a23cec5aa34063c4c34dde22278d4b21cb2b981a935347f74b5726c36aff29
+    365d87a127e99e1dbbb71796a891a02a1d7e7abcdc3746286aa5fc9d0234f5d1
 
-It is part of TATE Arcade from the version after MiSTer-TATE 1.9.1 on. The program of 1.9.0 and 1.9.1 has the source of commit
+It is part of TATE Arcade from the version after MiSTer-TATE 1.10.3 on. The program of 1.10.3 has the source of commit
+[1b711ec](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/1b711ec/Main_MiSTer), the one of 1.9.2 to 1.10.2 has the source of commit
+[2d25f3f](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/2d25f3f/Main_MiSTer), the one of 1.9.0 and 1.9.1 has the source of commit
 [961c64e](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/961c64e/Main_MiSTer), the one of 1.8.2 has the source of commit
 [5a9f497](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/5a9f497/Main_MiSTer), the one of 1.8.0 and 1.8.1 has the source of commit
 [b30f448](https://github.com/rtype-cpu/MiSTer-TATE-cores/tree/b30f448/Main_MiSTer), the one of 1.7.0 has the source of commit

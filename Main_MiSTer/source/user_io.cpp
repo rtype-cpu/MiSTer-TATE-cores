@@ -45,6 +45,7 @@
 #include "kiosk.h"
 #include "kiosk_flip.h"
 #include "kiosk_picture.h"
+#include "kiosk_start.h"
 
 sd_service_t sd_service = nullptr;
 void (*core_poll)() = nullptr;
@@ -1508,6 +1509,7 @@ void user_io_init(const char *path, const char *xml)
 			else if (is_menu())
 			{
 				user_io_status_set("[4]", (cfg.menu_pal) ? 1 : 0);
+				kiosk_start();
 				if (cfg.fb_terminal) video_menu_bg(user_io_status_get("[3:1]"));
 				else user_io_status_set("[3:1]", 0);
 			}
